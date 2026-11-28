@@ -280,6 +280,51 @@ const DEEP_FIXTURE = (() => {
   };
 })();
 
+// A page whose second-level task is one unbreakable URL (section 15). On a
+// phone, an unbreakable title used to widen the document beyond the viewport;
+// Chrome Android then enlarged the layout viewport to that width and the sticky
+// domain header attached to it, out of the visible screen. The project and the
+// intermediate task are kept so the pinned chain is non-empty when the URL line
+// is the one being read.
+const LONG_URL =
+  'https://www.wedi.net/fileadmin/media/eu_fu_substructure-set_v2-60416626-abcdefghijklmnopqrstuvwxyz-0123456789';
+const LONG_URL_FIXTURE = (() => {
+  const projects = [
+    {
+      id: 'p-url',
+      title: 'Projet à URL',
+      status: 'todo',
+      collapsed: false,
+      children: [
+        {
+          id: 't-url',
+          title: 'Tâche avec URL',
+          status: 'todo',
+          collapsed: false,
+          children: [
+            { id: 'url', title: LONG_URL, status: 'todo', collapsed: false, children: [] },
+          ],
+        },
+      ],
+    },
+  ];
+  const displayOrder = ['p-url', 't-url', 'url'];
+  for (let i = 0; i < 15; i++) {
+    const id = `n${i}`;
+    projects.push({ id, title: `Tâche ${i + 1}`, status: 'todo', collapsed: false, children: [] });
+    displayOrder.push(id);
+  }
+  return {
+    id: DOMAIN_ID,
+    name: 'E2E',
+    slug: 'e2e',
+    order: 0,
+    labels: ['theme-e2e'],
+    projects,
+    displayOrder,
+  };
+})();
+
 fs.writeFileSync(path.join(DATA_DIR, `${DOMAIN_ID}.json`), JSON.stringify(FIXTURE));
 fs.writeFileSync(
   path.join(DATA_DIR, 'themes.json'),
@@ -2064,4 +2109,110 @@ test('14.4 le bouton n’existe pas hors des pages de domaine', async ({ page })
     await page.goto(path);
     await expect(page.locator('#add-project')).toHaveCount(0);
   }
+});
+
+/* ------------------------------------------------------------------ */
+/* 15: a long unbreakable title wraps and never widens the page, so    */
+/*     the pinned domain header keeps working (openspec change         */
+/*     wrap-long-task-titles).                                         */
+/* ------------------------------------------------------------------ */
+
+// Geometry of the title of a line: whether it wraps, whether it fits its box,
+// and whether the document stayed as wide as the window.
+const titleGeometry = (page, id) =>
+  page.evaluate((lineId) => {
+    const row = document.querySelector(`#outline .line[data-id="${lineId}"]`);
+    const title = row.querySelector('.title');
+    const style = getComputedStyle(title);
+    return {
+      overflowWrap: style.overflowWrap,
+      lineHeight: parseFloat(style.lineHeight),
+      height: title.getBoundingClientRect().height,
+      scrollWidth: title.scrollWidth,
+      clientWidth: title.clientWidth,
+      depth: row.dataset.depth,
+      docScrollWidth: document.documentElement.scrollWidth,
+      docClientWidth: document.documentElement.clientWidth,
+      innerWidth: window.innerWidth,
+    };
+  }, id);
+
+test('15.1 à 390 px, une URL se replie et n’élargit pas la page', async ({ page }) => {
+  await resetDomainTo(LONG_URL_FIXTURE);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(domainPath);
+
+  const geometry = await titleGeometry(page, 'url');
+
+  // The URL is wider than the viewport as a single word: it must wrap inside
+  // the line instead of being clipped or pushing the page wider.
+  expect(geometry.height).toBeGreaterThan(geometry.lineHeight * 1.5);
+  expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.clientWidth + 1);
+  expect(['anywhere', 'break-word']).toContain(geometry.overflowWrap);
+
+  // The document keeps the width of the viewport: no horizontal scrolling, so
+  // no enlarged layout viewport for `position: sticky` to attach to.
+  expect(geometry.docScrollWidth).toBeLessThanOrEqual(geometry.docClientWidth + 1);
+  expect(geometry.docScrollWidth).toBeLessThanOrEqual(geometry.innerWidth + 1);
+
+  // The wrap is purely visual: depth and display order are unchanged.
+  expect(geometry.depth).toBe('2');
+  expect(await rowIds(page)).toEqual(LONG_URL_FIXTURE.displayOrder);
+});
+
+test('15.2 la barre du domaine reste collée avec une URL dans l’outline', async ({ page }) => {
+  await resetDomainTo(LONG_URL_FIXTURE);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(domainPath);
+
+  // The URL line is the one being read: its two ancestors are pinned.
+  await scrollLineUnderBar(page, 'url');
+  await expect(ancestryItems(page)).toHaveText(['Projet à URL', 'Tâche avec URL']);
+
+  const geometry = await page.evaluate(() => {
+    const header = document.getElementById('topbar');
+    const rect = header.getBoundingClientRect();
+    const bar = document.getElementById('ancestry').getBoundingClientRect();
+    return {
+      position: getComputedStyle(header).position,
+      top: rect.top,
+      title: document.querySelector('#topbar h1').textContent,
+      docScrollWidth: document.documentElement.scrollWidth,
+      docClientWidth: document.documentElement.clientWidth,
+      bar: { left: bar.left, right: bar.right },
+      labels: Array.from(document.querySelectorAll('#ancestry .ancestry-label'), (el) => {
+        const label = el.getBoundingClientRect();
+        return {
+          left: label.left,
+          right: label.right,
+          ellipsis: getComputedStyle(el).textOverflow,
+        };
+      }),
+    };
+  });
+
+  expect(geometry.position).toBe('sticky');
+  expect(Math.abs(geometry.top)).toBeLessThanOrEqual(1);
+  expect(geometry.title).toBe('E2E');
+  expect(geometry.docScrollWidth).toBeLessThanOrEqual(geometry.docClientWidth + 1);
+  // A pinned label in a narrow column is intentionally ellipsized (single line,
+  // `text-overflow: ellipsis`); the bar must contain it, not let it overflow.
+  expect(geometry.labels).toHaveLength(2);
+  for (const label of geometry.labels) {
+    expect(label.ellipsis).toBe('ellipsis');
+    expect(label.left).toBeGreaterThanOrEqual(geometry.bar.left - 1);
+    expect(label.right).toBeLessThanOrEqual(geometry.bar.right + 1);
+  }
+});
+
+test('15.3 à 1280 px, l’URL ne déborde pas et l’ordre reste inchangé', async ({ page }) => {
+  await resetDomainTo(LONG_URL_FIXTURE);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto(domainPath);
+
+  const geometry = await titleGeometry(page, 'url');
+  expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.clientWidth + 1);
+  expect(geometry.docScrollWidth).toBeLessThanOrEqual(geometry.docClientWidth + 1);
+  expect(geometry.depth).toBe('2');
+  expect(await rowIds(page)).toEqual(LONG_URL_FIXTURE.displayOrder);
 });

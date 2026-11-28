@@ -947,8 +947,23 @@ h1 { margin: 0 0 1rem; font-size: 1.5rem; font-weight: 700; }
   box-shadow: inset 2px 0 0 var(--accent);
 }
 
-/* Title formatting */
-.title { cursor: text; line-height: 1.25; }
+/* Title formatting. The title is a flex item of the line: without
+   `min-width: 0` it refuses to shrink below its longest word, and a long
+   unbreakable string — a URL in a task title — widens the whole page. Chrome
+   Android then enlarges the layout viewport to that content width and zooms
+   out, and the sticky header (`top: 0`) attaches to the enlarged viewport, out
+   of the visible screen: the pinned domain header disappears as soon as the
+   page scrolls. Wrapping the title keeps the document as wide as the window,
+   so the header stays pinned. `break-word` is the fallback for engines without
+   `anywhere`; `anywhere` also shrinks the min-content size, which is what lets
+   the flex item shrink in the first place. */
+.title {
+  cursor: text;
+  line-height: 1.25;
+  min-width: 0;
+  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
+}
 .title.status-in-progress { font-weight: 700; }
 .title.status-done { font-style: italic; color: var(--done); }
 
