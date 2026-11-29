@@ -1,4 +1,4 @@
-﻿## 1. Repli des titres
+## 1. Repli des titres
 
 - [x] 1.1 Dans `public/style.css`, sur `.title`, ajouter `min-width: 0`, puis `overflow-wrap: break-word` et `overflow-wrap: anywhere`, avec un commentaire expliquant la chaîne : sans `min-width: 0` l'élément flex refuse de rétrécir ; un titre-URL élargit alors la page ; sur mobile le viewport de mise en page s'élargit et `position: sticky` se cale hors de l'écran visible, ce qui fait disparaître la barre.
 - [x] 1.2 Vérifier que le repli couvre le texte et les liens de tâche inline (`.title a` : `overflow-wrap` s'hérite) ainsi que le fantôme de glisser, qui clone la ligne.
@@ -19,12 +19,12 @@
 
 ## 4. Spécifications
 
-- [ ] 4.1 Reporter les exigences **Replier les longues chaînes des titres** et **Garder la barre épinglée collée malgré un titre long** dans `openspec/specs/project-outliner/spec.md` à l'archivage du changement (delta : `specs/project-outliner/spec.md`).
+- [x] 4.1 Reporter les exigences **Replier les longues chaînes des titres** et **Garder la barre épinglée collée malgré un titre long** dans `openspec/specs/project-outliner/spec.md` à l'archivage du changement (delta : `specs/project-outliner/spec.md`).
 
 ## 5. Vérifications
 
 - [x] 5.1 Aucun JavaScript n'étant modifié, `node --check` n'est pas concerné ; lancer `npm run test:e2e`.
-- [ ] 5.2 Recette sur le téléphone : ouvrir le domaine signalé, vérifier que l'URL se replie, que la page ne se dézoome plus (`window.innerWidth` reste proche de 360) et que le nom du domaine comme la hiérarchie restent collés pendant le défilement.
+- [x] 5.2 Recette sur le téléphone : ouvrir le domaine signalé, vérifier que l'URL se replie, que la page ne se dézoome plus (`window.innerWidth` reste proche de 360) et que le nom du domaine comme la hiérarchie restent collés pendant le défilement.
 - [x] 5.3 Lancer `openspec validate wrap-long-task-titles --strict` : le changement est valide.
 
 
