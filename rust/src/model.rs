@@ -999,7 +999,10 @@ mod tests {
     fn outdent_displays_the_line_after_the_former_parent_block() {
         let mut data = domain();
         data.projects = vec![
-            node("a", vec![node("a1", vec![node("a1x", vec![])]), node("a2", vec![])]),
+            node(
+                "a",
+                vec![node("a1", vec![node("a1x", vec![])]), node("a2", vec![])],
+            ),
             node("b", vec![]),
         ];
         data.display_order = canonical_order(&data.projects);
