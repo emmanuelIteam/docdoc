@@ -2627,6 +2627,20 @@ mod http_tests {
         &html[start..end]
     }
 
+    /// Every line id of a rendered outline, in display order.
+    fn node_ids(html: &str) -> Vec<String> {
+        let marker = "id=\"node-";
+        let mut ids = Vec::new();
+        let mut rest = html;
+        while let Some(at) = rest.find(marker) {
+            let start = at + marker.len();
+            let end = rest[start..].find('"').unwrap() + start;
+            ids.push(rest[start..end].to_string());
+            rest = &rest[end..];
+        }
+        ids
+    }
+
     async fn signed_in_cookie(state: &AppState) -> String {
         let (session_id, mut session) = state.sessions.create().await;
         session.user_id = Some("user-test".to_string());
@@ -2865,6 +2879,101 @@ mod http_tests {
         // Other pages never offer the control.
         let (_, _, home) = call(&app, "GET", "/", Some(&cookie), None, "").await;
         assert!(!home.contains("id=\"add-project\""));
+    }
+
+    // The outline is a depth-first traversal: pressing Entrée on a task that has
+    // sub-tasks displays the new line after them, and outdenting a child places it
+    // after its former parent's block. Before the fix, the remaining sub-tasks
+    // were displayed under the sibling inserted between them — the reported
+    // "mélange des tâches" (children of one task shown inside another).
+    #[tokio::test]
+    async fn enter_and_outdent_keep_subtasks_under_their_task() {
+        let state = test_state();
+        let cookie = signed_in_cookie(&state).await;
+        let app = build_router(state);
+
+        call(
+            &app,
+            "POST",
+            "/api/domains",
+            Some(&cookie),
+            Some("application/x-www-form-urlencoded"),
+            "name=Maison",
+        )
+        .await;
+        let (_, _, page) = call(&app, "GET", "/domaine/maison", Some(&cookie), None, "").await;
+        let root = value_of(&page, "id=\"node-").to_string();
+
+        let mut children = Vec::new();
+        for _ in 0..2 {
+            let (status, headers, _) = call(
+                &app,
+                "POST",
+                "/domaine/maison/api/nodes",
+                Some(&cookie),
+                Some("application/json"),
+                &format!("{{\"parentId\":\"{root}\"}}"),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+            children.push(
+                headers
+                    .get("x-new-node-id")
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .to_string(),
+            );
+        }
+        let (child1, child2) = (children[0].clone(), children[1].clone());
+
+        // Entrée on the mother: the new line is displayed after its sub-tasks.
+        let (status, headers, fragment) = call(
+            &app,
+            "POST",
+            &format!("/domaine/maison/api/nodes/{root}/next"),
+            Some(&cookie),
+            None,
+            "",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let next = headers
+            .get("x-new-node-id")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(
+            node_ids(&fragment),
+            vec![root.clone(), child1.clone(), child2.clone(), next.clone()]
+        );
+        assert!(fragment.contains(&format!(
+            "data-id=\"{next}\" data-parent=\"\" data-depth=\"0\""
+        )));
+
+        // Shift+Tab on the first child: it is displayed after its former parent's
+        // block, so child2 stays attached to root.
+        let (status, _, fragment) = call(
+            &app,
+            "POST",
+            &format!("/domaine/maison/api/nodes/{child1}/outdent"),
+            Some(&cookie),
+            None,
+            "",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            node_ids(&fragment),
+            vec![root.clone(), child2.clone(), child1.clone(), next.clone()]
+        );
+        assert!(fragment.contains(&format!(
+            "data-id=\"{child2}\" data-parent=\"{root}\" data-depth=\"1\""
+        )));
+        assert!(fragment.contains(&format!(
+            "data-id=\"{child1}\" data-parent=\"\" data-depth=\"0\""
+        )));
     }
 
     #[tokio::test]

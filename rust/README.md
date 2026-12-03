@@ -15,7 +15,7 @@ Le portage a été validé par :
 
 | Vérification | Commande | Portée |
 | --- | --- | --- |
-| Tests unitaires Rust | `cargo test` | 37 tests : modèle, ordre d'affichage, slugs, OTP, sessions, WebAuthn (COSE, clientData), stockage, routeur, révélations, administration. |
+| Tests unitaires Rust | `cargo test` | 53 tests : modèle, ordre d'affichage, slugs, OTP, sessions, WebAuthn (COSE, clientData), stockage, routeur, révélations, administration. |
 | Parcours WebAuthn logiciel | `node test/manual/passkey-flow.js` | Enrôlement par code, attestation P-256, assertion, CRUD complet, thèmes, archives, reconnexion. |
 | Persistance après redémarrage | `node test/manual/relogin.js` | Rechargement du compte, des domaines et de l'outline depuis S3. |
 | Navigateur réel | `node test/manual/browser-smoke.js` | Edge + authentificateur WebAuthn virtuel CDP : passkey, renommage, sous-tâche, statut, repli, accueil, thème, aide, archivage/restauration. |

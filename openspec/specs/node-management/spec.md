@@ -122,7 +122,7 @@ The system SHALL allow the user to edit the title of an existing node. A click o
 - **THEN** the page keeps its current scroll position and the line stays where it is
 
 ### Requirement: Reindent a node
-The system SHALL allow the user to move a node up or down one level in the hierarchy, through the line's indent/outdent context-menu actions as well as through the keyboard shortcuts `Tab` (indent) and `Shift+Tab` (outdent) applied to the current line. Reindenting SHALL NOT reorder the outline: outdenting a node SHALL change its depth only and SHALL leave the node displayed at the position it already occupied — it SHALL NOT be displayed above the lines it followed; indenting a node SHALL make it the last child of its previous sibling and display it at the end of that sibling's block, never above that sibling.
+The system SHALL allow the user to move a node up or down one level in the hierarchy, through the line's indent/outdent context-menu actions as well as through the keyboard shortcuts `Tab` (indent) and `Shift+Tab` (outdent) applied to the current line. Reindenting SHALL keep the outline a depth-first traversal of the tree: indenting a node SHALL make it the last child of its previous sibling and display it at the end of that sibling's block, never above that sibling; outdenting a node SHALL make it the next sibling of its former parent and display it **after that former parent's block** — after the lines that remain its sub-lines — so that those sub-lines are never displayed under the outdented node.
 
 #### Scenario: Indent a node
 - **WHEN** the user indents a node
@@ -132,9 +132,9 @@ The system SHALL allow the user to move a node up or down one level in the hiera
 - **WHEN** the user outdents a node
 - **THEN** the node moves up one level and becomes a sibling of its former parent
 
-#### Scenario: Outdenting a line leaves it where it is
-- **WHEN** the user outdents a line that is displayed after other lines of its former parent, with `Shift+Tab` or with the line's outdent menu action
-- **THEN** the line is outdented one level and stays displayed at the same position, after the lines it followed: it is not moved above them
+#### Scenario: Outdenting a line displays it after its former parent's block
+- **WHEN** the user outdents a line that has following siblings under its former parent, with `Shift+Tab` or with the line's outdent menu action
+- **THEN** the line is outdented one level and is displayed after the former parent's block, after those siblings and their sub-trees: it is not left between the former parent and its remaining sub-lines
 
 #### Scenario: Indenting a line leaves it where it is under a leaf previous sibling
 - **WHEN** the user indents a line whose previous sibling has no sub-line
@@ -237,17 +237,17 @@ The system SHALL scope create, rename, reindent, delete, and move operations to 
 - **WHEN** the user moves a node on a domain page
 - **THEN** the node is reordered within that domain's outline only
 
-### Requirement: Insert a line directly below the current line when pressing Enter
+### Requirement: Insert a sibling line when pressing Enter
 
-Le système SHALL, quand l'utilisateur appuie sur Entrée pendant l'édition en ligne du titre d'une ligne avec le curseur en fin de texte, enregistrer la modification éventuelle du titre, créer une nouvelle ligne **au même niveau** que la ligne éditée, l'afficher **immédiatement sous la ligne éditée et au-dessus de ses sous-lignes** — que la ligne éditée ait ou non des sous-lignes — puis ouvrir cette nouvelle ligne en édition avec son texte d'attente sélectionné afin que l'utilisateur puisse continuer à saisir.
+Le système SHALL, quand l'utilisateur appuie sur Entrée pendant l'édition en ligne du titre d'une ligne avec le curseur en fin de texte, enregistrer la modification éventuelle du titre, créer une nouvelle ligne **au même niveau** que la ligne éditée, l'afficher **après le bloc affiché de la ligne éditée** — donc après ses sous-lignes lorsqu'elle en a, directement sous elle lorsqu'elle n'en a pas — puis ouvrir cette nouvelle ligne en édition avec son texte d'attente sélectionné afin que l'utilisateur puisse continuer à saisir.
 
 #### Scenario: Entrée en fin de ligne avec sous-lignes dépliées
 - **WHEN** l'utilisateur place le curseur en fin de texte d'une ligne X qui a des sous-lignes dépliées et appuie sur Entrée
-- **THEN** une nouvelle ligne de même niveau que X est créée et affichée juste sous la ligne X, au-dessus des sous-lignes de X
+- **THEN** une nouvelle ligne de même niveau que X est créée et affichée après les sous-lignes de X
 
 #### Scenario: Entrée en fin de ligne avec sous-lignes repliées
 - **WHEN** l'utilisateur appuie sur Entrée en fin de texte d'une ligne X repliée qui a des sous-lignes
-- **THEN** la nouvelle ligne est affichée juste sous la ligne X, au même niveau, et les sous-lignes de X restent repliées
+- **THEN** la nouvelle ligne est affichée juste sous la ligne X, au même niveau, et les sous-lignes de X restent repliées ; si X est ensuite dépliée, elles s'affichent entre X et la nouvelle ligne
 
 #### Scenario: Entrée en fin de ligne sans sous-ligne
 - **WHEN** l'utilisateur appuie sur Entrée en fin de texte d'une ligne sans sous-ligne
@@ -259,11 +259,11 @@ Le système SHALL, quand l'utilisateur appuie sur Entrée pendant l'édition en 
 
 #### Scenario: Entrée au milieu du texte conserve la création au même niveau
 - **WHEN** l'utilisateur appuie sur Entrée alors que le curseur n'est pas en fin de texte
-- **THEN** une ligne de même niveau est créée et affichée juste sous la ligne éditée, au-dessus de ses sous-lignes (aucun découpage du titre)
+- **THEN** une ligne de même niveau est créée et affichée après le bloc de la ligne éditée (aucun découpage du titre)
 
 #### Scenario: La modification du titre est enregistrée avant la création
 - **WHEN** l'utilisateur modifie le texte de la ligne puis appuie sur Entrée
-- **THEN** le titre modifié est enregistré et la nouvelle ligne est créée juste sous la ligne éditée
+- **THEN** le titre modifié est enregistré et la nouvelle ligne est créée après le bloc de la ligne éditée
 
 ### Requirement: Keep at least one project line
 

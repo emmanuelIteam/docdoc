@@ -338,15 +338,15 @@ Le système SHALL proposer, dans le menu contextuel de chaque ligne, une action 
 
 ### Requirement: Identify a line's subtree by ancestry in the flat outline
 
-Le système SHALL déterminer le sous-arbre d'une ligne affichée (pour la sélection, la portée des statuts, le fantôme de glisser-déposer et le rejet d'un dépôt sur un descendant) comme l'ensemble des lignes affichées après elle dont la chaîne des parents (`data-parent`) contient cette ligne, et SHALL ne plus se reposer sur l'imbrication DOM pour ce calcul. La profondeur seule ne SHALL PAS servir à délimiter un sous-arbre : une ligne insérée juste sous une ligne X s'affiche entre X et ses sous-lignes, donc les sous-lignes d'une ligne ne sont pas nécessairement les lignes qui la suivent immédiatement.
+Le système SHALL déterminer le sous-arbre d'une ligne affichée (pour la sélection, la portée des statuts, le fantôme de glisser-déposer et le rejet d'un dépôt sur un descendant) comme l'ensemble des lignes affichées après elle dont la chaîne des parents (`data-parent`) contient cette ligne, et SHALL ne plus se reposer sur l'imbrication DOM pour ce calcul. L'outline étant un parcours préfixe, ces lignes sont aussi les lignes qui suivent la ligne jusqu'à la première ligne de profondeur inférieure ou égale ; la chaîne des parents reste l'identification de référence, et la profondeur seule ne SHALL PAS servir à délimiter un sous-arbre.
 
 #### Scenario: Selecting a line selects its displayed sub-lines
 - **WHEN** l'utilisateur clique sur le bouton de sélection d'une ligne
 - **THEN** la ligne et toutes les lignes affichées dont la chaîne des parents la contient sont sélectionnées
 
-#### Scenario: An inserted sibling between a line and its sub-lines does not join its subtree
-- **WHEN** une ligne N est insérée juste sous une ligne X et s'affiche entre X et les sous-lignes de X
-- **THEN** sélectionner X sélectionne les sous-lignes de X et **pas** N, et la ligne suivante de même profondeur que X n'interrompt pas la recherche des sous-lignes de X
+#### Scenario: A sibling's sub-tree does not join the selection
+- **WHEN** une ligne X est suivie d'une ligne sœur S puis de ses propres sous-lignes
+- **THEN** sélectionner X sélectionne ses seules sous-lignes et **pas** S ni les lignes du sous-arbre de S
 
 #### Scenario: Status scope is derived from the displayed subtree
 - **WHEN** l'utilisateur applique un statut sur une ligne dont une sous-ligne affichée est sélectionnée

@@ -515,6 +515,25 @@ async function main() {
   const lineHtml = (html, id) =>
     (new RegExp('<li class="line" id="node-' + id + '"[\\s\\S]*?</li>').exec(html) || [''])[0];
 
+  // The rendered order must always be a depth-first traversal of the tree: the
+  // nearest preceding line of a smaller depth is the real parent. Before the
+  // depth-first render, a sibling inserted or outdented between a task and its
+  // sub-tasks made those sub-tasks appear under the sibling; this assertion is
+  // the regression for that report.
+  const assertNoMixedHierarchy = (lines) => {
+    const stack = [];
+    for (const line of lines) {
+      while (stack.length && stack[stack.length - 1].depth >= line.depth) stack.pop();
+      const visual = stack.length ? stack[stack.length - 1].id : '';
+      assert.strictEqual(
+        visual,
+        line.parent,
+        `la ligne ${line.id} est affichée sous ${visual || '(racine)'} alors que son parent est ${line.parent || '(racine)'}`
+      );
+      stack.push(line);
+    }
+  };
+
   // Tab on the first root line: no previous sibling, so nothing may move.
   res = await call('POST', '/domaine/voyages/api/nodes/n1/indent', {});
   assert.strictEqual(res.status, 200);
@@ -602,37 +621,42 @@ async function main() {
   ]);
   ok('Tab : la ligne indentée reste sur sa ligne');
 
-  // Outdenting the *first* sub-line must not push it below its former sibling
-  // either: B1 (n2) keeps line 2 and only loses one level.
+  // Outdenting a line does not leave it inside the block of its former parent:
+  // the line becomes the next sibling of that parent, so the depth-first render
+  // displays it after the parent's whole block (its remaining sub-lines
+  // included). Otherwise those sub-lines would look like its own children — the
+  // reported "mélange des tâches".
   res = await call('POST', '/domaine/voyages/api/nodes/' + n2 + '/outdent', {});
   assert.strictEqual(res.status, 200);
   assert.deepStrictEqual(outlineLines(res.text), [
     { id: 'n1', parent: '', depth: 0 },
-    { id: n2, parent: '', depth: 0 },
     { id: n3, parent: 'n1', depth: 1 },
+    { id: n2, parent: '', depth: 0 },
   ]);
-  ok('MAJ+Tab sur le premier enfant : la ligne reste sur sa ligne');
+  assertNoMixedHierarchy(outlineLines(res.text));
+  ok('MAJ+Tab sur le premier enfant : la ligne passe après le bloc de son ancien parent');
 
-  // An outdented line carries its sub-lines and stays put: n4 is added under
-  // n3, then n3 is outdented — both keep their rows.
+  // An outdented line carries its sub-lines with it: n4 is added under n3, then
+  // n3 is outdented — n4 follows it, and nothing else is interleaved.
   res = await call('POST', '/domaine/voyages/api/nodes', { json: { parentId: n3 } });
   assert.strictEqual(res.status, 200);
-  const n4 = outlineLines(res.text)[3].id;
+  const n4 = outlineLines(res.text)[2].id;
   assert.deepStrictEqual(outlineLines(res.text), [
     { id: 'n1', parent: '', depth: 0 },
-    { id: n2, parent: '', depth: 0 },
     { id: n3, parent: 'n1', depth: 1 },
     { id: n4, parent: n3, depth: 2 },
+    { id: n2, parent: '', depth: 0 },
   ]);
   res = await call('POST', '/domaine/voyages/api/nodes/' + n3 + '/outdent', {});
   assert.strictEqual(res.status, 200);
   assert.deepStrictEqual(outlineLines(res.text), [
     { id: 'n1', parent: '', depth: 0 },
-    { id: n2, parent: '', depth: 0 },
     { id: n3, parent: '', depth: 0 },
     { id: n4, parent: n3, depth: 1 },
+    { id: n2, parent: '', depth: 0 },
   ]);
-  ok('MAJ+Tab : la ligne désindentée emmène son sous-arbre sans bouger');
+  assertNoMixedHierarchy(outlineLines(res.text));
+  ok('MAJ+Tab : la ligne désindentée emmène son sous-arbre après le bloc de son ancien parent');
 
   // Drop the lines built for this check: the extra lines only existed to
   // exercise the reindent.
@@ -649,6 +673,34 @@ async function main() {
   assert.strictEqual(res.status, 200);
   assert.deepStrictEqual(outlineLines(res.text), [{ id: 'n1', parent: '', depth: 0 }]);
   ok('réindent : le domaine adopté est laissé dans son état d\u2019origine');
+
+  // Entrée on a task that already has sub-tasks: the new sibling is displayed
+  // after the task's whole block, below its sub-tasks, never between the task and
+  // them. This is the gesture reported in the "mélange des tâches" screenshot.
+  res = await call('POST', '/domaine/voyages/api/nodes', { json: { parentId: 'n1' } });
+  assert.strictEqual(res.status, 200);
+  const c1 = outlineLines(res.text)[1].id;
+  res = await call('POST', '/domaine/voyages/api/nodes', { json: { parentId: 'n1' } });
+  assert.strictEqual(res.status, 200);
+  const c2 = outlineLines(res.text)[2].id;
+  res = await call('POST', '/domaine/voyages/api/nodes/n1/next', {});
+  assert.strictEqual(res.status, 200);
+  const entered = outlineLines(res.text)[3].id;
+  assert.deepStrictEqual(outlineLines(res.text), [
+    { id: 'n1', parent: '', depth: 0 },
+    { id: c1, parent: 'n1', depth: 1 },
+    { id: c2, parent: 'n1', depth: 1 },
+    { id: entered, parent: '', depth: 0 },
+  ]);
+  assertNoMixedHierarchy(outlineLines(res.text));
+  ok('Entrée sur une tâche avec sous-tâches : la nouvelle ligne est affichée après elles');
+
+  // Clean up: the adopted domain is left with its single original line.
+  for (const id of [c1, c2, entered]) {
+    res = await call('DELETE', '/domaine/voyages/api/nodes/' + id, {});
+    assert.strictEqual(res.status, 200);
+  }
+  assert.deepStrictEqual(outlineLines(res.text), [{ id: 'n1', parent: '', depth: 0 }]);
 
   // The user guide, not a footer on every page, documents the line
   // interactions; the new shortcuts have to be part of it.

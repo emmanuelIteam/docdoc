@@ -393,11 +393,10 @@ function normalizeDomain(themes, raw) {
     // Sidebar order of the domain (distinct from `displayOrder` below).
     order: typeof raw.order === 'number' ? raw.order : 0,
     projects,
-    // Vertical order of the outline's lines: a flat list of node ids, repaired
-    // against the tree so that every node is listed exactly once. Documents
-    // written before this field existed have no `displayOrder` and fall back to
-    // the canonical top-down order.
-    displayOrder: ensureDisplayOrder(projects, raw.displayOrder),
+    // Vertical order of the outline's lines: the depth-first traversal of the
+    // tree, stored as a flat list of node ids for compatibility with older
+    // servers, older clients and backups. It is always rebuilt from the tree.
+    displayOrder: ensureDisplayOrder(projects),
     labels,
   };
 }
@@ -416,10 +415,10 @@ function domainPayload(domain) {
 }
 
 function persistDomain(space, domain) {
-  // Keep the outline's display order in sync with the tree before every write
-  // (a no-op when the order is already valid), so no mutation can leave a line
-  // out of the outline's display order.
-  domain.displayOrder = ensureDisplayOrder(domain.projects, domain.displayOrder);
+  // Rewrite the persisted display order from the tree before every write, so an
+  // order inherited from an older version (or a restore) is repaired on disk and
+  // can never separate a task from its sub-tasks again.
+  domain.displayOrder = ensureDisplayOrder(domain.projects);
   space.writeQueue = space.writeQueue
     .then(() => storage.writeJson(storage.domainKey(space.userId, domain.id), domainPayload(domain)))
     .catch((err) => {
@@ -577,7 +576,7 @@ async function readArchivedDomains(space) {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
     if (typeof parsed.id !== 'string' || !Array.isArray(parsed.projects)) continue;
     const domain = normalizeDomain(space.themes, parsed);
-    domain.displayOrder = ensureDisplayOrder(domain.projects, domain.displayOrder);
+    domain.displayOrder = ensureDisplayOrder(domain.projects);
     archives.push(domain);
   }
   archives.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
@@ -719,7 +718,7 @@ function validateBackupDomain(raw, kind, themeIds, ids, activeSlugs) {
     order: raw.order,
     labels: [...raw.labels],
     projects,
-    displayOrder: ensureDisplayOrder(projects, Array.isArray(raw.displayOrder) ? raw.displayOrder : []),
+    displayOrder: ensureDisplayOrder(projects),
   };
 }
 
@@ -770,7 +769,7 @@ async function exportBackup(space) {
   const domains = [...space.domains.values()]
     .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
     .map((domain) => {
-      domain.displayOrder = ensureDisplayOrder(domain.projects, domain.displayOrder);
+      domain.displayOrder = ensureDisplayOrder(domain.projects);
       return domainPayload(domain);
     });
   const archives = (await readArchivedDomains(space)).map((domain) => domainPayload(domain));
@@ -841,13 +840,12 @@ function defaultTitle(parentId) {
 /* ------------------------------------------------------------------ */
 /* Display order (the outline is displayed as a flat sequence of lines) */
 /*                                                                     */
-/* The tree above is the source of truth for the hierarchy, but it      */
-/* cannot express the order the outliner displays: a line inserted as   */
-/* the *next sibling* of a line X must appear right below the line X    */
-/* and above X's sub-lines, which is not a traversal of the tree.       */
-/* `displayOrder` therefore records the vertical order of the lines as  */
-/* a flat list of node ids, while each line's depth (its indentation)   */
-/* is still derived from the tree.                                     */
+/* The tree is the single source of truth for the hierarchy *and* for   */
+/* the vertical order: the outline is rendered as a depth-first         */
+/* traversal, so each line is followed by its whole subtree.            */
+/* `displayOrder` persists that traversal (compatibility with older     */
+/* servers, clients and backups); it is never an arbitrary position, so */
+/* a task's sub-lines can never be displayed under another task.        */
 /* ------------------------------------------------------------------ */
 
 // Index every node of the outline by id, with its parent and its depth.
@@ -868,153 +866,14 @@ function canonicalOrder(projects, out = []) {
   return out;
 }
 
-// True when `ancestorId` is an ancestor of `id` in the tree.
-function isTreeAncestor(index, ancestorId, id) {
-  let entry = index.get(id);
-  while (entry && entry.parent) {
-    if (entry.parent.id === ancestorId) return true;
-    entry = index.get(entry.parent.id);
-  }
-  return false;
-}
-
-// Exclusive end of the block owned by `id`: 1 + the index of the last displayed
-// descendant of `id`, or start + 1 when it has no displayed descendant. A line
-// inserted below `id` is displayed before `id`'s sub-lines, so those sub-lines
-// are no longer a contiguous run of deeper rows: they are picked out by tree
-// ancestry, inside `id`'s region (the rows between `id`'s line and the next
-// line of a strictly smaller depth). Returns -1 when `id` is not displayed.
-function blockEnd(order, index, id) {
-  const start = order.indexOf(id);
-  if (start === -1) return -1;
-  const entry = index.get(id);
-  if (!entry) return start + 1;
-  let end = start + 1;
-  for (let i = start + 1; i < order.length; i++) {
-    const next = index.get(order[i]);
-    // An id that is not part of the tree (pruned by `ensureDisplayOrder`) is
-    // ignored rather than ending the region.
-    if (!next) continue;
-    if (next.depth < entry.depth) break;
-    if (isTreeAncestor(index, id, order[i])) end = i + 1;
-  }
-  return end;
-}
-
-// Insert a list of ids at `pos`, clamped to the order's bounds.
-function insertBlock(order, pos, block) {
-  const at = Math.max(0, Math.min(pos, order.length));
-  order.splice(at, 0, ...block);
-}
-
-// Pull `id` (with all of its displayed descendants) out of the order, keeping
-// the relative order of the extracted rows, so the block can be re-inserted at
-// a computed position. Rows displayed between `id` and its descendants (siblings
-// inserted below it) are left where they are.
-function extractBlock(order, index, id) {
-  const start = order.indexOf(id);
-  if (start === -1) return null;
-  const block = [];
-  const kept = [];
-  order.forEach((rowId, i) => {
-    if (rowId === id || (i > start && isTreeAncestor(index, id, rowId))) block.push(rowId);
-    else kept.push(rowId);
-  });
-  if (block.length === 0) return null;
-  order.length = 0;
-  order.push(...kept);
-  return block;
-}
-
-// Repair the display order against the tree: unknown ids (deleted nodes) are
-// dropped, duplicates are ignored, and any node missing from the order is
-// appended after its parent's block (at the end of the outline for a project).
-// A line can therefore never disappear from the outline because of an
-// incomplete display order.
-function ensureDisplayOrder(projects, displayOrder) {
-  const index = indexOutline(projects);
-  const kept = [];
-  const seen = new Set();
-  if (Array.isArray(displayOrder)) {
-    for (const rawId of displayOrder) {
-      const id = String(rawId);
-      if (!index.has(id) || seen.has(id)) continue;
-      seen.add(id);
-      kept.push(id);
-    }
-  }
-  // Place the missing nodes shallowest-first, so a parent is in the order
-  // before its own children are appended to its block.
-  const missing = [...index.keys()].filter((id) => !seen.has(id));
-  missing.sort((a, b) => index.get(a).depth - index.get(b).depth);
-  for (const id of missing) {
-    const entry = index.get(id);
-    if (!entry.parent) {
-      kept.push(id);
-      continue;
-    }
-    const end = blockEnd(kept, index, entry.parent.id);
-    insertBlock(kept, end === -1 ? kept.length : end, [id]);
-  }
-  return kept;
-}
-
-// Create/Enter: the new line is displayed right below the anchor's line, i.e.
-// before the anchor's sub-lines.
-function displayInsertAfter(order, anchorId, id) {
-  const at = order.indexOf(anchorId);
-  if (at === -1) order.push(id);
-  else order.splice(at + 1, 0, id);
-}
-
-// Last-child insertion (+ button, drop "inside"): displayed at the end of the
-// parent's block, i.e. after the parent's existing sub-lines.
-function displayAppendToBlock(order, index, parentId, id) {
-  const end = blockEnd(order, index, parentId);
-  insertBlock(order, end === -1 ? order.length : end, [id]);
-}
-
-// Delete: drop the node and all of its displayed descendants from the order,
-// leaving in place the lines displayed in between (siblings inserted below it).
-function displayRemoveBlock(order, index, id) {
-  const start = order.indexOf(id);
-  if (start === -1) return;
-  const kept = order.filter(
-    (rowId, i) => rowId !== id && !(i > start && isTreeAncestor(index, id, rowId))
-  );
-  order.length = 0;
-  order.push(...kept);
-}
-
-// Move a node's displayed block so that it ends up right after `refId`'s line.
-function displayMoveAfter(order, index, id, refId) {
-  const block = extractBlock(order, index, id);
-  if (!block) return;
-  const at = order.indexOf(refId);
-  insertBlock(order, at === -1 ? order.length : at + 1, block);
-}
-
-// Move a node's displayed block so that it ends up right before `refId`'s line.
-function displayMoveBefore(order, index, id, refId) {
-  const block = extractBlock(order, index, id);
-  if (!block) return;
-  const at = order.indexOf(refId);
-  insertBlock(order, at === -1 ? order.length : at, block);
-}
-
-// Move a node's displayed block to the end of another node's block.
-function displayMoveToBlockEnd(order, index, id, parentId) {
-  const block = extractBlock(order, index, id);
-  if (!block) return;
-  const end = blockEnd(order, index, parentId);
-  insertBlock(order, end === -1 ? order.length : end, block);
-}
-
-// Move a node's displayed block to the very end of the outline (root drop).
-function displayMoveToEnd(order, index, id) {
-  const block = extractBlock(order, index, id);
-  if (!block) return;
-  insertBlock(order, order.length, block);
+// The outline is displayed as a depth-first traversal of the tree: every line is
+// followed by its whole subtree. `displayOrder` is no longer a free vertical
+// position — that model let a line be displayed between a task and its own
+// sub-tasks, so the sub-tasks appeared under the line inserted in between. It is
+// rewritten with this canonical order at every mutation and every write, which
+// keeps it readable by older servers, older clients and backups.
+function ensureDisplayOrder(projects) {
+  return canonicalOrder(projects);
 }
 
 function createNode(domain, parentId) {
@@ -1024,26 +883,17 @@ function createNode(domain, parentId) {
     const found = findNode(projects, parentId);
     if (!found) return null;
     found.node.children.push(node);
-    // A new child is displayed after the parent's existing sub-lines.
-    displayAppendToBlock(domain.displayOrder, indexOutline(projects), parentId, node.id);
   } else {
     projects.push(node);
-    domain.displayOrder.push(node.id);
   }
   return node;
 }
 
 // A project created from the domain page goes to the head of the outline: before
-// every other line, including the sub-lines of the former first project. The
-// display order is normalized first, so a stale or partial order (legacy data,
-// restore) cannot leave the new id behind lines that `ensureDisplayOrder`
-// appends afterwards — the new line must really be first.
+// every other line, including the sub-lines of the former first project.
 function createProjectAtHead(domain) {
   const node = { id: genId(), title: defaultTitle(null), status: 'todo', collapsed: false, children: [] };
-  const order = ensureDisplayOrder(domain.projects, domain.displayOrder);
   domain.projects.unshift(node);
-  order.unshift(node.id);
-  domain.displayOrder = order;
   return node;
 }
 
@@ -1060,10 +910,10 @@ function ensureDefaultProject(space, domain) {
   return true;
 }
 
-// Create a new node at the same level as `anchorId`, inserted right after it
-// (used when pressing Enter while editing a line). It is displayed right below
-// the anchor's line, before the anchor's sub-lines, even when the anchor has
-// sub-lines. Returns the node, or null if the anchor is not found.
+// Create a new node at the same level as `anchorId`, inserted right after it in
+// the tree. The outline is rendered depth-first, so the line is displayed after
+// the anchor's whole displayed block — below its sub-lines when it has any. That
+// is what keeps a sub-task visually attached to its own task.
 function createNodeAfter(domain, anchorId) {
   const { projects } = domain;
   const anchor = findNode(projects, anchorId);
@@ -1077,7 +927,6 @@ function createNodeAfter(domain, anchorId) {
     children: [],
   };
   siblings.splice(anchor.index + 1, 0, node);
-  displayInsertAfter(domain.displayOrder, anchorId, node.id);
   return node;
 }
 
@@ -1085,9 +934,6 @@ function deleteNode(domain, id) {
   const { projects } = domain;
   const found = findNode(projects, id);
   if (!found) return false;
-  // Remove the block from the display order first: the tree is still intact, so
-  // the node's displayed descendants can be recognised by their depth.
-  displayRemoveBlock(domain.displayOrder, indexOutline(projects), id);
   const siblings = found.parent ? found.parent.children : projects;
   siblings.splice(found.index, 1);
   return true;
@@ -1103,22 +949,14 @@ function reindentNode(domain, id, direction) {
   if (direction === 'indent') {
     if (found.index === 0) return node; // no previous sibling -> can't indent
     const prev = siblings[found.index - 1];
-    // Depths are read from the tree before the hierarchy changes; the moved
-    // block is out of the display order while the insertion point is computed,
-    // so its own (soon to be stale) depth does not matter.
-    const index = indexOutline(projects);
     siblings.splice(found.index, 1);
     prev.children.push(node);
-    // The node becomes the last child of `prev`: displayed at the end of its
-    // block, after its existing sub-lines.
-    displayMoveToBlockEnd(domain.displayOrder, index, id, prev.id);
   } else {
     if (!found.parent) return node; // already at root -> can't outdent
-    // Outdenting changes the depth only: the node becomes the next sibling of
-    // its former parent in the hierarchy, but the display order is left as it
-    // is, so the line stays exactly where it was — it is not moved above the
-    // lines it followed, right below its former parent's line (see
-    // openspec/changes/reindent-keeps-line-position).
+    // The node becomes the next sibling of its former parent. The depth-first
+    // render displays it after the former parent's whole block (its remaining
+    // sub-lines included), so those sub-lines never look like the children of the
+    // outdented line.
     siblings.splice(found.index, 1);
     const grandSiblings = found.grandParent ? found.grandParent.children : projects;
     const pIndex = grandSiblings.indexOf(found.parent);
@@ -1142,10 +980,10 @@ function isDescendantOf(projects, ancestorId, nodeId) {
 
 // Move a node (with its whole subtree) to a new parent or sibling position
 // within a domain's outline. Returns { error } (without mutating) for a
-// not-found node/target or a cyclic move. The node's displayed block follows
-// its new place: right below the target line for a "next sibling" position,
-// right above it for a "previous sibling" position, and at the end of the
-// target's block for a "last child" position.
+// not-found node/target or a cyclic move. Only the tree is mutated: the
+// depth-first render decides the vertical position, so a line dropped "after" a
+// task is displayed after its sub-tasks and before the next sibling, and a line
+// dropped "inside" a task is displayed at the end of its sub-tasks.
 function moveNode(domain, id, targetId, position) {
   const { projects } = domain;
   const found = findNode(projects, id);
@@ -1164,26 +1002,21 @@ function moveNode(domain, id, targetId, position) {
   if (pos !== 'inside' && !target) return { error: 'target-not-found' };
 
   const node = found.node;
-  const index = indexOutline(projects);
   const origin = found.parent ? found.parent.children : projects;
   origin.splice(found.index, 1);
 
   if (pos === 'inside') {
     if (target) {
       target.node.children.push(node);
-      displayMoveToBlockEnd(domain.displayOrder, index, id, targetId);
     } else {
       // Dropped on the outline root: becomes a top-level project, displayed at
       // the end of the outline.
       projects.push(node);
-      displayMoveToEnd(domain.displayOrder, index, id);
     }
   } else {
     const siblings = target.parent ? target.parent.children : projects;
     const idx = siblings.indexOf(target.node);
     siblings.splice(pos === 'before' ? idx : idx + 1, 0, node);
-    if (pos === 'before') displayMoveBefore(domain.displayOrder, index, id, targetId);
-    else displayMoveAfter(domain.displayOrder, index, id, targetId);
   }
   return { ok: true, node };
 }
@@ -1371,9 +1204,8 @@ function isDisplayedCollapsed(node, expandIds) {
 }
 
 // The ids of the nodes hidden because an ancestor is collapsed (a reveal-forced
-// ancestor is not collapsed). Visibility is resolved by ancestry, not by the
-// display order: a line inserted below a collapsed line is a sibling and stays
-// visible between that line and its hidden descendants.
+// ancestor is not collapsed). Visibility is resolved by ancestry, which is also
+// the displayed nesting: a collapsed line hides its whole displayed block.
 function hiddenNodeIds(projects, expandIds) {
   const hidden = new Set();
   function walk(nodes, ancestorCollapsed) {
@@ -1388,15 +1220,14 @@ function hiddenNodeIds(projects, expandIds) {
   return hidden;
 }
 
-// Render the outline as a flat sequence of lines driven by the domain's display
-// order: each line's vertical position comes from `displayOrder` and its
-// indentation from its depth in the tree. Descendants of a collapsed line are
-// not emitted at all (a line inserted below a collapsed line is a sibling, so
-// it stays visible right under it). The order is repaired against the tree
-// first, so every visible node of the outline is always emitted somewhere.
+// Render the outline as a flat sequence of lines: the depth-first traversal of
+// the tree decides the vertical position, and each line's indentation comes from
+// its depth in that same tree. Descendants of a collapsed line are not emitted at
+// all. A line is always followed by its own sub-lines, so a task's sub-tasks can
+// never be displayed under another task.
 function renderOutline(domain, slug, expandIds) {
   const index = indexOutline(domain.projects);
-  const order = ensureDisplayOrder(domain.projects, domain.displayOrder);
+  const order = ensureDisplayOrder(domain.projects);
   const hidden = hiddenNodeIds(domain.projects, expandIds);
   const lines = [];
   for (const id of order) {
@@ -1655,7 +1486,7 @@ function homeBoard(space) {
     const domain = space.domains.get(summary.id);
     if (!domain) continue;
     const index = indexOutline(domain.projects);
-    for (const id of ensureDisplayOrder(domain.projects, domain.displayOrder)) {
+    for (const id of ensureDisplayOrder(domain.projects)) {
       const entry = index.get(id);
       if (!entry) continue;
       const rubrique = homeRubrique(entry.node);

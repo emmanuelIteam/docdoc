@@ -1,11 +1,12 @@
 # outline-display-order Specification
 
 ## Purpose
-TBD - created by archiving change enter-inserts-line-below-current. Update Purpose after archive.
-## Requirements
-### Requirement: Display the outline as a flat sequence of depth-annotated lines
+L'ordre vertical des lignes de l'outline : un parcours préfixe de l'arbre des tâches, persisté sous forme de liste plate pour rester lisible par les sauvegardes et les anciens serveurs.
 
-Le système SHALL rendre l'outline d'un domaine comme une **suite plate** de lignes, chaque ligne portant explicitement sa profondeur hiérarchique (`data-depth`) et l'identifiant de son parent (`data-parent`, vide pour un projet racine), de sorte que la position verticale d'une ligne ne dépende pas de la seule imbrication DOM. Chaque ligne SHALL être visuellement indentée d'un niveau par profondeur. Sur un écran de 640 px de large ou moins, les lignes de premier rang SHALL pouvoir être désindentées de 1 rem, comme décrit par l'exigence **Réduire la marge gauche des lignes de premier rang sur écran étroit** de la capacité `project-outliner` : toutes les autres lignes restent indentées de *n* niveaux par rapport au bord de l'outline. Les sous-lignes d'une ligne SHALL être affichées **après** elle, mais elles ne SHALL PAS être supposées immédiatement consécutives : une ligne insérée juste sous une ligne X s'affiche entre X et les sous-lignes de X, si bien qu'un sous-arbre est identifié par la **chaîne des parents** (`data-parent`), et non par la contiguïté ni par la seule profondeur.
+## Requirements
+### Requirement: Display the outline as a depth-first sequence of depth-annotated lines
+
+Le système SHALL rendre l'outline d'un domaine comme une **suite plate** de lignes, chaque ligne portant explicitement sa profondeur hiérarchique (`data-depth`) et l'identifiant de son parent (`data-parent`, vide pour un projet racine). La position verticale d'une ligne SHALL être celle du **parcours préfixe de l'arbre** : chaque ligne est immédiatement suivie de ses sous-lignes, et le bloc d'une ligne se termine à la première ligne suivante de profondeur inférieure ou égale. Chaque ligne SHALL être visuellement indentée d'un niveau par profondeur. Sur un écran de 640 px de large ou moins, les lignes de premier rang SHALL pouvoir être désindentées de 1 rem, comme décrit par l'exigence **Réduire la marge gauche des lignes de premier rang sur écran étroit** de la capacité `project-outliner` : toutes les autres lignes restent indentées de *n* niveaux par rapport au bord de l'outline. Une ligne SHALL NOT être affichée entre une tâche et ses propres sous-tâches : les sous-lignes d'une ligne sont donc toujours contiguës et identifiables à la fois par la **chaîne des parents** (`data-parent`) et par l'ordre d'affichage.
 
 #### Scenario: Each rendered line carries its depth
 - **WHEN** une ligne de l'outline est rendue
@@ -19,33 +20,33 @@ Le système SHALL rendre l'outline d'un domaine comme une **suite plate** de lig
 - **WHEN** une ligne de profondeur *n* est affichée
 - **THEN** elle est indentée de *n* niveaux par rapport au bord de l'outline, quel que soit son emplacement dans le document — sauf, sur un écran de 640 px de large ou moins, les lignes de premier rang, désindentées de 1 rem
 
-#### Scenario: A line's sub-lines follow it and are found by their parent
-- **WHEN** une ligne a des sous-lignes affichées
-- **THEN** ces sous-lignes et leurs propres descendants sont affichés après elle, et sont identifiés par la chaîne de leurs parents (`data-parent`) et non par leur position ou leur seule profondeur
+#### Scenario: A line's sub-lines immediately follow it
+- **WHEN** une ligne X a des sous-lignes affichées
+- **THEN** sa ligne est immédiatement suivie de la première de ses sous-lignes, et celles-ci forment une plage contiguë qui s'achève à la première ligne de profondeur inférieure ou égale à celle de X
 
-#### Scenario: A line inserted below another one is displayed before its sub-lines
-- **WHEN** une ligne N est insérée juste sous une ligne X qui a des sous-lignes
-- **THEN** les sous-lignes de X sont affichées après N : le sous-arbre de X n'est donc pas une plage contiguë de lignes, et reste néanmoins identifié correctement par `data-parent`
+#### Scenario: A task's sub-lines are never displayed under another task
+- **WHEN** l'outline affiche une ligne X puis, plus bas, une ligne dont la chaîne des parents ne contient pas la ligne la plus proche de profondeur inférieure
+- **THEN** ce cas ne se produit pas : la ligne la plus proche de profondeur inférieure est toujours son parent réel
 
-### Requirement: Display a newly inserted line directly below the line it follows
+### Requirement: Display a newly inserted sibling after the reference line's block
 
-Le système SHALL, quand un nœud est inséré comme **frère suivant** d'une ligne X, l'afficher **immédiatement sous la ligne X et au-dessus des sous-lignes de X**, que X ait ou non des sous-lignes et que X soit repliée ou dépliée. La ligne X et la nouvelle ligne SHALL avoir la même profondeur affichée.
+Le système SHALL, quand un nœud est inséré comme **frère suivant** d'une ligne X, l'afficher **après la dernière ligne du bloc affiché de X** — donc après ses sous-lignes lorsqu'elle en a, directement sous elle lorsqu'elle n'en a pas — à la même profondeur que X. La nouvelle ligne SHALL NOT être affichée entre X et ses sous-lignes.
+
+#### Scenario: Insert below a leaf line
+- **WHEN** une ligne X sans sous-ligne et un nœud est inséré comme frère suivant de X
+- **THEN** la nouvelle ligne est affichée directement sous la ligne X, même profondeur
 
 #### Scenario: Insert below a line that has expanded sub-lines
 - **WHEN** une ligne X possède des sous-lignes dépliées et qu'un nœud est inséré comme frère suivant de X
-- **THEN** l'ordre affiché est : ligne X, nouvelle ligne (même profondeur), puis les sous-lignes de X
+- **THEN** l'ordre affiché est : ligne X, sous-lignes de X, puis la nouvelle ligne (même profondeur que X)
 
 #### Scenario: Insert below a line whose sub-lines are collapsed
 - **WHEN** une ligne X possède des sous-lignes repliées et qu'un nœud est inséré comme frère suivant de X
-- **THEN** la nouvelle ligne est affichée juste sous la ligne X, au même niveau, et les sous-lignes de X restent repliées
+- **THEN** la nouvelle ligne est affichée directement sous la ligne X, même profondeur, et les sous-lignes de X restent repliées ; si X est ensuite dépliée, ses sous-lignes s'affichent entre X et la nouvelle ligne
 
-#### Scenario: Insert below a leaf line
-- **WHEN** une ligne sans sous-ligne est suivie d'une insertion de frère suivant
-- **THEN** la nouvelle ligne est affichée juste sous la ligne, avant toute autre ligne suivante
-
-#### Scenario: The line below stays in place when the reference line is collapsed or expanded
-- **WHEN** une ligne insérée sous une ligne X est affichée, puis que X est repliée ou dépliée
-- **THEN** la ligne insérée reste affichée juste sous la ligne X (seules les sous-lignes de X apparaissent ou disparaissent)
+#### Scenario: The inserted line carries the following lines down
+- **WHEN** une ligne est insérée comme frère suivant d'une ligne X qui a des sous-lignes
+- **THEN** les sous-lignes de X ne changent ni de parent ni d'ordre : seule la nouvelle ligne, elle-même, est insérée après elles
 
 ### Requirement: Display a last-child insertion at the end of the parent's block
 
@@ -59,29 +60,36 @@ Le système SHALL, quand un nœud est inséré comme **dernier enfant** d'une li
 - **WHEN** une ligne est déposée « dans » une ligne X lors d'un glisser-déposer
 - **THEN** la ligne déposée est affichée en fin de bloc de X, à la profondeur des sous-lignes de X
 
-### Requirement: Display a re-levelled line just below its new reference line
+### Requirement: Display a re-levelled line inside its new block
 
-Le système SHALL, quand la hiérarchie d'une ligne change par un **placement explicite**, l'afficher à la position correspondant à sa nouvelle place : une ligne **déposée sous** une ligne Y est affichée juste sous Y (avant les sous-lignes de Y) ; une ligne **déposée au-dessus** de Y est affichée juste avant Y ; une ligne devenue **dernier enfant** de Y (ajout d'une tâche, dépôt « dans » Y, indentation sur son frère précédent) est affichée en fin de bloc de Y. La **désindentation** ne SHALL PAS déplacer la ligne : elle ne change que sa profondeur, et la ligne reste à la position affichée qu'elle occupait — elle n'est pas affichée juste sous la ligne de son ancien parent.
+Le système SHALL, quand la hiérarchie d'une ligne change par un **placement explicite ou un réindent**, l'afficher à la position définie par sa nouvelle place dans l'arbre :
 
-#### Scenario: Outdenting a line does not move it
-- **WHEN** l'utilisateur désindente une ligne dont le parent est Y, par le raccourci `MAJ+Tab` ou par l'action de désindentation du menu
-- **THEN** la ligne devient sœur suivante de Y dans la hiérarchie, mais reste affichée à la position qu'elle occupait : seule sa profondeur diminue d'un cran, et elle n'est pas affichée juste sous la ligne Y
+- une ligne **déposée sous** une ligne Y est affichée après le bloc de Y (après ses sous-lignes), à la même profondeur que Y ;
+- une ligne **déposée au-dessus** de Y est affichée juste avant la ligne Y ;
+- une ligne devenue **dernier enfant** de Y (ajout d'une tâche, dépôt « dans » Y, indentation sur son frère précédent) est affichée en fin de bloc de Y ;
+- la **désindentation** fait de la ligne la sœur suivante de son ancien parent dans la hiérarchie : elle est affichée **après le bloc de son ancien parent**, donc après les sous-lignes qui y restent, et SHALL NOT rester affichée à l'intérieur de ce bloc.
 
-#### Scenario: An outdented line stays below the lines it followed
-- **WHEN** une ligne affichée après d'autres lignes de son ancien parent est désindentée
-- **THEN** elle reste affichée après ces lignes, et l'ordre affiché des autres lignes est inchangé
+Une ligne déplacée SHALL emmener tout son sous-arbre, dans le même ordre relatif, et le bloc déplacé SHALL être contigu.
 
-#### Scenario: Dropping below a line displays the moved line just under it
-- **WHEN** une ligne est déposée juste en dessous de la ligne Y
-- **THEN** la ligne déplacée est affichée juste sous Y, avant les sous-lignes de Y
+#### Scenario: Outdenting a line displays it after the former parent's block
+- **WHEN** l'utilisateur désindente une ligne X dont le parent est Y, par le raccourci `MAJ+Tab` ou par l'action de désindentation du menu
+- **THEN** X devient sœur suivante de Y dans la hiérarchie et est affichée après le bloc de Y, donc après les sous-lignes de Y qui restent
 
-#### Scenario: Dropping above a line displays the moved line just over it
-- **WHEN** une ligne est déposée juste au-dessus de la ligne Y
-- **THEN** la ligne déplacée est affichée juste avant la ligne Y
+#### Scenario: Outdenting the first child does not capture the other children
+- **WHEN** Y a pour enfants X puis Z, et l'utilisateur désindente X
+- **THEN** l'ordre affiché est : ligne Y, sous-arbre de Z, puis X (et son propre sous-arbre) — Z n'est jamais affiché sous X
 
 #### Scenario: Indenting a line displays it at the end of the previous sibling's block
 - **WHEN** l'utilisateur indente une ligne dont le frère précédent est Z
 - **THEN** la ligne devient la dernière sous-ligne de Z et est affichée après la dernière ligne du bloc de Z
+
+#### Scenario: Dropping below a line displays the moved line after its block
+- **WHEN** une ligne est déposée juste en dessous de la ligne Y
+- **THEN** la ligne déplacée est affichée après le bloc de Y (après ses sous-lignes), à la même profondeur que Y
+
+#### Scenario: Dropping above a line displays the moved line just over it
+- **WHEN** une ligne est déposée juste au-dessus de la ligne Y
+- **THEN** la ligne déplacée est affichée juste avant la ligne Y
 
 #### Scenario: A re-levelled line carries its subtree
 - **WHEN** une ligne ayant des sous-lignes change de niveau
@@ -89,11 +97,15 @@ Le système SHALL, quand la hiérarchie d'une ligne change par un **placement ex
 
 ### Requirement: Persist and repair the outline display order
 
-Le système SHALL persister avec chaque domaine l'ordre d'affichage de ses lignes (liste d'ids de nœuds) et SHALL réparer cet ordre au chargement s'il est absent ou incohérent : un document persisté sans ordre d'affichage SHALL être affiché dans l'ordre canonique (parcours de haut en bas de la hiérarchie), un id d'ordre ne correspondant à aucun nœud SHALL être ignoré, et un nœud absent de l'ordre SHALL être affiché après le bloc de son parent plutôt que masqué. Aucune ligne existante ne SHALL disparaître de l'affichage à cause d'un ordre incomplet. Une liste d'ids complète mais désordonnée (édition manuelle du document) n'a pas à être re-triée : elle n'occulte aucune ligne et n'affecte que l'ordre vertical affiché.
+Le système SHALL persister avec chaque domaine l'ordre d'affichage de ses lignes (liste d'ids de nœuds) et SHALL le **réécrire depuis l'arbre** à chaque mutation et avant chaque écriture, sous la forme du parcours préfixe. Cet ordre persisté SHALL NOT pouvoir placer une ligne entre une tâche et ses sous-tâches. Un document persisté dont l'ordre est absent, incomplet, contient des doublons ou des ids inconnus, ou est entrelacé SHALL être affiché dans le parcours préfixe de l'arbre ; aucune ligne existante ne SHALL disparaître de l'affichage à cause d'un ordre incomplet, et aucune sous-ligne d'une tâche ne SHALL être affichée sous une autre tâche.
 
 #### Scenario: A document without a display order is displayed in canonical order
 - **WHEN** un domaine persisté avant cette évolution (sans ordre d'affichage) est chargé
 - **THEN** ses lignes sont affichées dans l'ordre hiérarchique canonique, chaque sous-ligne sous son parent
+
+#### Scenario: An interleaved stored order is repaired
+- **WHEN** un domaine persisté contient un ordre d'affichage qui place une ligne entre une tâche et ses sous-lignes
+- **THEN** le rendu affiche les sous-lignes de cette tâche juste après elle, et l'ordre réécrit à la prochaine écriture est le parcours préfixe
 
 #### Scenario: An order entry for a deleted node is ignored
 - **WHEN** l'ordre d'affichage référence un id de nœud qui n'existe plus dans l'outline
@@ -101,9 +113,8 @@ Le système SHALL persister avec chaque domaine l'ordre d'affichage de ses ligne
 
 #### Scenario: A node missing from the display order is still displayed
 - **WHEN** un nœud de l'outline est absent de l'ordre d'affichage enregistré
-- **THEN** il est tout de même affiché, après le bloc de son parent, et jamais masqué
+- **THEN** il est tout de même affiché, à sa place dans le parcours de l'arbre, et jamais masqué
 
 #### Scenario: The display order survives re-renders
 - **WHEN** l'outline est re-rendue après une action sur une ligne (statut, repli, renommage, révélation d'une ancre)
 - **THEN** l'ordre d'affichage des lignes reste identique
-

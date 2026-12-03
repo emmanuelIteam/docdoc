@@ -1,9 +1,12 @@
 //! Modèle de données : domaines, arbre des tâches, ordre d'affichage.
 //!
-//! La hiérarchie est portée par `projects` (l'arbre), l'ordre vertical par
-//! `display_order` (une suite plate d'ids). Les deux doivent rester cohérents :
-//! `ensure_display_order` répare l'ordre contre l'arbre avant chaque lecture ou
-//! écriture, exactement comme `server.js`.
+//! La hiérarchie est portée par `projects` (l'arbre) et l'ordre vertical en est
+//! **dérivé** : l'outline est un parcours préfixe de l'arbre, donc chaque ligne
+//! est immédiatement suivie de ses sous-lignes. Le champ persisté `displayOrder`
+//! est réécrit avec cet ordre (`ensure_display_order`) pour rester compatible
+//! avec les sauvegardes et les anciens serveurs, mais il ne peut plus placer une
+//! ligne entre une tâche et ses sous-tâches. C'est ce qui garantit qu'une
+//! sous-tâche n'est jamais affichée sous une autre tâche que la sienne.
 
 use std::collections::{HashMap, HashSet};
 
@@ -298,173 +301,19 @@ pub fn is_tree_ancestor(index: &OutlineIndex, ancestor_id: &str, id: &str) -> bo
     false
 }
 
-/// Fin exclusive du bloc affiché de `id`, ou `None` quand `id` n'est pas dans
-/// l'ordre. Reproduit `blockEnd` : les descendants sont reconnus par leur
-/// chaîne de parents, pas par leur profondeur seule.
-pub fn block_end(order: &[String], index: &OutlineIndex, id: &str) -> Option<usize> {
-    let start = order.iter().position(|row| row == id)?;
-    let Some(entry) = index.get(id) else {
-        return Some(start + 1);
-    };
-    let mut end = start + 1;
-    for i in (start + 1)..order.len() {
-        let row = &order[i];
-        let Some(next) = index.get(row) else {
-            continue;
-        };
-        if next.depth < entry.depth {
-            break;
-        }
-        if is_tree_ancestor(index, id, row) {
-            end = i + 1;
-        }
-    }
-    Some(end)
+/// L'ordre affiché est le parcours canonique de l'arbre : chaque ligne est
+/// suivie de ses sous-lignes. Le champ persisté `displayOrder` est réécrit avec
+/// cet ordre (`refresh_display_order`) à chaque mutation et à chaque écriture ;
+/// il ne peut donc plus séparer une tâche de ses sous-tâches.
+pub fn ensure_display_order(projects: &[Node], _stored_order: &[String]) -> Vec<String> {
+    canonical_order(projects)
 }
 
-pub fn insert_block(order: &mut Vec<String>, pos: usize, block: &[String]) {
-    let at = pos.min(order.len());
-    order.splice(at..at, block.iter().cloned());
-}
-
-pub fn extract_block(
-    order: &mut Vec<String>,
-    index: &OutlineIndex,
-    id: &str,
-) -> Option<Vec<String>> {
-    let start = order.iter().position(|row| row == id)?;
-    let mut block = Vec::new();
-    let mut kept = Vec::new();
-    for (i, row) in order.iter().enumerate() {
-        if row == id || (i > start && is_tree_ancestor(index, id, row)) {
-            block.push(row.clone());
-        } else {
-            kept.push(row.clone());
-        }
-    }
-    if block.is_empty() {
-        return None;
-    }
-    *order = kept;
-    Some(block)
-}
-
-/// Répare l'ordre contre l'arbre : ids inconnus écartés, doublons ignorés, et
-/// tout nœud absent inséré après le bloc de son parent (ou à la fin pour un
-/// projet racine). Un nœud ne peut donc jamais disparaître de l'outline.
-pub fn ensure_display_order(projects: &[Node], display_order: &[String]) -> Vec<String> {
-    let index = index_outline(projects);
-    let mut kept: Vec<String> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
-    for raw_id in display_order {
-        if !index.contains_key(raw_id) || seen.contains(raw_id) {
-            continue;
-        }
-        seen.insert(raw_id.clone());
-        kept.push(raw_id.clone());
-    }
-
-    let mut missing: Vec<String> = index
-        .keys()
-        .filter(|id| !seen.contains(*id))
-        .cloned()
-        .collect();
-    // `index.keys()` suit l'ordre préfixe de l'insertion ; le tri stable par
-    // profondeur donne le même ordre « du plus haut au plus bas » que JS.
-    missing.sort_by_key(|id| index.get(id).map(|entry| entry.depth).unwrap_or(0));
-    for id in missing {
-        let Some(entry) = index.get(&id) else {
-            continue;
-        };
-        match &entry.parent {
-            None => kept.push(id),
-            Some(parent) => {
-                let end = block_end(&kept, &index, parent).unwrap_or(kept.len());
-                insert_block(&mut kept, end, std::slice::from_ref(&id));
-            }
-        }
-    }
-    kept
-}
-
-pub fn display_insert_after(order: &mut Vec<String>, anchor_id: &str, id: &str) {
-    match order.iter().position(|row| row == anchor_id) {
-        Some(at) => order.insert(at + 1, id.to_string()),
-        None => order.push(id.to_string()),
-    }
-}
-
-pub fn display_append_to_block(
-    order: &mut Vec<String>,
-    index: &OutlineIndex,
-    parent_id: &str,
-    id: &str,
-) {
-    let end = block_end(order, index, parent_id).unwrap_or(order.len());
-    insert_block(order, end, &[id.to_string()]);
-}
-
-pub fn display_remove_block(order: &mut Vec<String>, index: &OutlineIndex, id: &str) {
-    let Some(start) = order.iter().position(|row| row == id) else {
-        return;
-    };
-    let kept: Vec<String> = order
-        .iter()
-        .enumerate()
-        .filter(|(i, row)| row.as_str() != id && !(*i > start && is_tree_ancestor(index, id, row)))
-        .map(|(_, row)| row.clone())
-        .collect();
-    *order = kept;
-}
-
-pub fn display_move_after(
-    order: &mut Vec<String>,
-    index: &OutlineIndex,
-    id: &str,
-    reference_id: &str,
-) {
-    let Some(block) = extract_block(order, index, id) else {
-        return;
-    };
-    match order.iter().position(|row| row == reference_id) {
-        Some(at) => insert_block(order, at + 1, &block),
-        None => insert_block(order, order.len(), &block),
-    }
-}
-
-pub fn display_move_before(
-    order: &mut Vec<String>,
-    index: &OutlineIndex,
-    id: &str,
-    reference_id: &str,
-) {
-    let Some(block) = extract_block(order, index, id) else {
-        return;
-    };
-    match order.iter().position(|row| row == reference_id) {
-        Some(at) => insert_block(order, at, &block),
-        None => insert_block(order, order.len(), &block),
-    }
-}
-
-pub fn display_move_to_block_end(
-    order: &mut Vec<String>,
-    index: &OutlineIndex,
-    id: &str,
-    parent_id: &str,
-) {
-    let Some(block) = extract_block(order, index, id) else {
-        return;
-    };
-    let end = block_end(order, index, parent_id).unwrap_or(order.len());
-    insert_block(order, end, &block);
-}
-
-pub fn display_move_to_end(order: &mut Vec<String>, index: &OutlineIndex, id: &str) {
-    let Some(block) = extract_block(order, index, id) else {
-        return;
-    };
-    insert_block(order, order.len(), &block);
+/// Remet `displayOrder` en phase avec l'arbre après une mutation. Le coût est le
+/// même que celui du rendu (un parcours de l'outline) : la liste persistée reste
+/// ainsi toujours un parcours préfixe complet, lisible par les anciens serveurs.
+fn refresh_display_order(domain: &mut Domain) {
+    domain.display_order = canonical_order(&domain.projects);
 }
 
 /* ------------------------------------------------------------------ */
@@ -543,37 +392,26 @@ fn default_title(parent_id: Option<&str>) -> String {
 pub fn create_node(domain: &mut Domain, parent_id: Option<&str>) -> Option<Node> {
     let node = Node::new(default_title(parent_id));
     match parent_id {
-        Some(parent_id) => {
-            let children = find_children_mut(&mut domain.projects, parent_id)?;
-            children.push(node.clone());
-            let index = index_outline(&domain.projects);
-            let order = std::mem::take(&mut domain.display_order);
-            let mut order = order;
-            display_append_to_block(&mut order, &index, parent_id, &node.id);
-            domain.display_order = order;
-        }
-        None => {
-            domain.projects.push(node.clone());
-            domain.display_order.push(node.id.clone());
-        }
+        Some(parent_id) => find_children_mut(&mut domain.projects, parent_id)?.push(node.clone()),
+        None => domain.projects.push(node.clone()),
     }
+    refresh_display_order(domain);
     Some(node)
 }
 
-// A project created from the domain page is inserted at the head of the
-// outline: before every other line, including the sub-lines of the former first
-// project. The display order is normalized first, so a stale or partial order
-// (legacy data, restore) cannot leave the new id behind lines that
-// `ensure_display_order` appends afterwards — the new line must really be first.
+// A project created from the domain page is inserted at the head of the outline:
+// before every other line, including the sub-lines of the former first project.
 pub fn create_project_at_head(domain: &mut Domain) -> Node {
     let node = Node::new(default_title(None));
-    let mut order = ensure_display_order(&domain.projects, &domain.display_order);
     domain.projects.insert(0, node.clone());
-    order.insert(0, node.id.clone());
-    domain.display_order = order;
+    refresh_display_order(domain);
     node
 }
 
+// The new sibling is inserted after the anchor in the tree. The outline is
+// rendered depth-first, so the line is displayed after the anchor's whole
+// displayed block — below its sub-lines when it has any. That is what keeps a
+// sub-task visually attached to its own task.
 pub fn create_node_after(domain: &mut Domain, anchor_id: &str) -> Option<Node> {
     let path = find_path(&domain.projects, anchor_id)?;
     let parent_path = &path[..path.len() - 1];
@@ -584,7 +422,7 @@ pub fn create_node_after(domain: &mut Domain, anchor_id: &str) -> Option<Node> {
     let node = Node::new(default_title(parent_id.as_deref()));
     let siblings = children_at_mut(&mut domain.projects, parent_path)?;
     siblings.insert(anchor_index + 1, node.clone());
-    display_insert_after(&mut domain.display_order, anchor_id, &node.id);
+    refresh_display_order(domain);
     Some(node)
 }
 
@@ -592,16 +430,16 @@ pub fn delete_node(domain: &mut Domain, id: &str) -> bool {
     let Some(path) = find_path(&domain.projects, id) else {
         return false;
     };
-    let index = index_outline(&domain.projects);
-    display_remove_block(&mut domain.display_order, &index, id);
-    remove_at_path(&mut domain.projects, &path);
+    if remove_at_path(&mut domain.projects, &path).is_none() {
+        return false;
+    }
+    refresh_display_order(domain);
     true
 }
 
 pub fn reindent_node(domain: &mut Domain, id: &str, direction: &str) -> Option<Node> {
     let path = find_path(&domain.projects, id)?;
     let current = node_at(&domain.projects, &path)?.clone();
-    let index = index_outline(&domain.projects);
 
     if direction == "indent" {
         let node_index = *path.last()?;
@@ -610,11 +448,10 @@ pub fn reindent_node(domain: &mut Domain, id: &str, direction: &str) -> Option<N
         }
         let mut previous_path = path.clone();
         *previous_path.last_mut()? = node_index - 1;
-        let previous_id = node_at(&domain.projects, &previous_path)?.id.clone();
         let node = remove_at_path(&mut domain.projects, &path)?;
         let siblings = children_at_mut(&mut domain.projects, &previous_path)?;
         siblings.push(node.clone());
-        display_move_to_block_end(&mut domain.display_order, &index, id, &previous_id);
+        refresh_display_order(domain);
         return Some(node);
     }
 
@@ -628,6 +465,11 @@ pub fn reindent_node(domain: &mut Domain, id: &str, direction: &str) -> Option<N
     let siblings = children_at_mut(&mut domain.projects, grandparent_path)?;
     let insert_at = (parent_index + 1).min(siblings.len());
     siblings.insert(insert_at, node.clone());
+    // Outdenting makes the line the next sibling of its former parent; the
+    // depth-first render displays it after the former parent's whole block (its
+    // remaining sub-lines included), so those sub-lines never look like the
+    // children of the outdented line.
+    refresh_display_order(domain);
     Some(node)
 }
 
@@ -693,12 +535,8 @@ pub fn move_node(
                 let children = children_at_mut(&mut domain.projects, &target_path)
                     .ok_or("target-not-found")?;
                 children.push(node);
-                display_move_to_block_end(&mut domain.display_order, &index, id, target_id);
             }
-            None => {
-                domain.projects.push(node);
-                display_move_to_end(&mut domain.display_order, &index, id);
-            }
+            None => domain.projects.push(node),
         },
         "before" | "after" => {
             let target_id = target_id.ok_or("target-not-found")?;
@@ -713,14 +551,13 @@ pub fn move_node(
                 target_index + 1
             };
             siblings.insert(insert_at.min(siblings.len()), node);
-            if pos == "before" {
-                display_move_before(&mut domain.display_order, &index, id, target_id);
-            } else {
-                display_move_after(&mut domain.display_order, &index, id, target_id);
-            }
         }
         _ => unreachable!(),
     }
+    // The moves are tree placements; the depth-first render decides the vertical
+    // position (a line dropped "after" a task is displayed after its sub-tasks,
+    // before the next sibling). `displayOrder` is only the persisted mirror.
+    refresh_display_order(domain);
     Ok(())
 }
 
@@ -1080,15 +917,40 @@ mod tests {
         assert_eq!(projects[0].status, "waiting");
     }
 
-    #[test]
-    fn ensure_order_appends_missing_children_after_parent() {
-        let projects = vec![node("a", vec![node("a1", vec![])]), node("b", vec![])];
-        let repaired = ensure_display_order(&projects, &["b".into(), "a".into()]);
-        assert_eq!(repaired, vec!["b", "a", "a1"]);
+    // The rendered order is a prefix traversal of the tree: for every line, the
+    // nearest preceding line of a smaller depth is its real parent. This is the
+    // regression check for the reported anomaly ("the children of the task
+    // Installer un system... are displayed inside Faire un établit visuellement"):
+    // as soon as the render can interleave two subtrees, this assertion fails.
+    fn assert_hierarchy_is_unambiguous(projects: &[Node]) {
+        let index = index_outline(projects);
+        let mut stack: Vec<(String, usize)> = Vec::new();
+        for id in canonical_order(projects) {
+            let entry = index.get(&id).expect("le nœud doit exister");
+            while matches!(stack.last(), Some((_, depth)) if *depth >= entry.depth) {
+                stack.pop();
+            }
+            let visual = stack.last().map(|(id, _)| id.as_str()).unwrap_or("");
+            let real = entry.parent.as_deref().unwrap_or("");
+            assert_eq!(
+                visual, real,
+                "la ligne {id} est affichée sous « {visual} » alors que son parent est « {real} »"
+            );
+            stack.push((id, entry.depth));
+        }
     }
 
     #[test]
-    fn ensure_order_drops_unknown_and_duplicate_ids() {
+    fn ensure_order_is_the_depth_first_traversal() {
+        let projects = vec![node("a", vec![node("a1", vec![])]), node("b", vec![])];
+        // An interleaved stored order — the state produced by the old display
+        // order — is repaired to the tree order instead of being kept.
+        let repaired = ensure_display_order(&projects, &["a".into(), "b".into(), "a1".into()]);
+        assert_eq!(repaired, vec!["a", "a1", "b"]);
+    }
+
+    #[test]
+    fn ensure_order_ignores_unknown_and_duplicate_ids() {
         let projects = vec![node("a", vec![])];
         let repaired = ensure_display_order(&projects, &["x".into(), "a".into(), "a".into()]);
         assert_eq!(repaired, vec!["a"]);
@@ -1101,26 +963,18 @@ mod tests {
     }
 
     #[test]
-    fn block_end_uses_ancestry_not_depth() {
-        let mut data = domain();
-        // Une ligne insérée sous `a` est affichée entre `a` et ses sous-lignes.
-        data.display_order = vec!["a".into(), "b".into(), "a1".into(), "a1x".into()];
-        let index = index_outline(&data.projects);
-        assert_eq!(block_end(&data.display_order, &index, "a"), Some(4));
-        assert_eq!(block_end(&data.display_order, &index, "b"), Some(2));
-    }
-
-    #[test]
-    fn create_after_inserts_before_children_in_display_order() {
+    fn create_after_displays_the_new_line_after_the_subtree() {
         let mut data = domain();
         let created = create_node_after(&mut data, "a").unwrap();
-        let position = data
-            .display_order
-            .iter()
-            .position(|id| id == &created.id)
-            .unwrap();
-        assert_eq!(position, 1);
-        assert_eq!(data.display_order[2], "a1");
+        let expected = vec![
+            "a".to_string(),
+            "a1".to_string(),
+            "a1x".to_string(),
+            created.id.clone(),
+            "b".to_string(),
+        ];
+        assert_eq!(data.display_order, expected);
+        assert_hierarchy_is_unambiguous(&data.projects);
     }
 
     #[test]
@@ -1137,14 +991,24 @@ mod tests {
         flat.display_order = vec!["x".into(), "y".into()];
         reindent_node(&mut flat, "y", "indent");
         assert_eq!(find_node(&flat.projects, "x").unwrap().children[0].id, "y");
+        assert_eq!(flat.display_order, vec!["x", "y"]);
+        assert_hierarchy_is_unambiguous(&flat.projects);
     }
 
     #[test]
-    fn outdent_stays_in_place_in_display_order() {
+    fn outdent_displays_the_line_after_the_former_parent_block() {
         let mut data = domain();
+        data.projects = vec![
+            node("a", vec![node("a1", vec![node("a1x", vec![])]), node("a2", vec![])]),
+            node("b", vec![]),
+        ];
+        data.display_order = canonical_order(&data.projects);
         reindent_node(&mut data, "a1", "outdent");
-        assert_eq!(data.display_order, vec!["a", "a1", "a1x", "b"]);
+        // a1 quitte a ; le rendu le place après le bloc de son ancien parent
+        // (a2 reste attaché à a), et son propre enfant a1x le suit.
+        assert_eq!(data.display_order, vec!["a", "a2", "a1", "a1x", "b"]);
         assert!(data.projects.iter().any(|node| node.id == "a1"));
+        assert_hierarchy_is_unambiguous(&data.projects);
     }
 
     #[test]
@@ -1156,10 +1020,8 @@ mod tests {
         move_node(&mut data, "b", Some("a1"), "before").unwrap();
         let index = index_outline(&data.projects);
         assert!(is_tree_ancestor(&index, "a", "b"));
-        let order = ensure_display_order(&data.projects, &data.display_order);
-        let b_pos = order.iter().position(|id| id == "b").unwrap();
-        let a1_pos = order.iter().position(|id| id == "a1").unwrap();
-        assert_eq!(b_pos, a1_pos - 1);
+        assert_eq!(data.display_order, vec!["a", "b", "a1", "a1x"]);
+        assert_hierarchy_is_unambiguous(&data.projects);
     }
 
     #[test]

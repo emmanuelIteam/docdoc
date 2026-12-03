@@ -63,7 +63,7 @@ Le système SHALL produire un document dont l'objet racine porte `format` (`docd
 
 ### Requirement: Préserver les identifiants et l'ordre dans la sauvegarde
 
-Le système SHALL préserver dans le document les identifiants, les slugs, les ordres, les libellés, les statuts, l'état de repli, l'ordre d'affichage et l'ordre manuel des deux rubriques de l'accueil, afin qu'une restauration reproduise l'espace à l'identique. Les thèmes SHALL suivre l'ordre de la palette, les domaines l'ordre `order` puis nom, les archives l'ordre nom puis identifiant, et les tableaux de `homeOrder` l'ordre affiché de chaque rubrique.
+Le système SHALL préserver dans le document les identifiants, les slugs, les ordres, les libellés, les statuts, l'état de repli, l'ordre d'affichage (le parcours préfixe de l'arbre) et l'ordre manuel des deux rubriques de l'accueil, afin qu'une restauration reproduise l'espace à l'identique. Les thèmes SHALL suivre l'ordre de la palette, les domaines l'ordre `order` puis nom, les archives l'ordre nom puis identifiant, et les tableaux de `homeOrder` l'ordre affiché de chaque rubrique.
 
 #### Scenario: Les identifiants et les slugs sont conservés
 
@@ -72,8 +72,8 @@ Le système SHALL préserver dans le document les identifiants, les slugs, les o
 
 #### Scenario: L'état de l'outline est conservé
 
-- **WHEN** un domaine contient des tâches avec des statuts différents, une ligne repliée et un ordre d'affichage personnalisé
-- **THEN** l'export conserve les statuts, l'état de repli, les libellés et l'ordre d'affichage de ces lignes
+- **WHEN** un domaine contient des tâches avec des statuts différents, une ligne repliée et plusieurs niveaux de sous-tâches
+- **THEN** l'export conserve les statuts, l'état de repli, les libellés et l'ordre d'affichage (profondeur et parent compris) de ces lignes
 
 #### Scenario: L'ordre manuel est conservé
 

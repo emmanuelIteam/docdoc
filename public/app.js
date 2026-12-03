@@ -198,11 +198,11 @@ function paintTitle(span, source) {
 /* Flat outline helpers.                                                 */
 /* The outline is rendered as a flat sequence of .line elements, each     */
 /* carrying its hierarchy depth (data-depth) and its parent's id          */
-/* (data-parent): a line is displayed where the domain's display order    */
-/* puts it, not where DOM nesting would. A line inserted below another    */
-/* one is displayed *before* that line's sub-lines, so a line's subtree   */
-/* is NOT the lines immediately following it: it is the following lines   */
-/* of its own region (depth >= its own) whose parent chain contains it.   */
+/* (data-parent). The sequence is the depth-first traversal of the tree:  */
+/* a line is immediately followed by its sub-lines, so a line's subtree  */
+/* is the following run of lines whose parent chain contains it, up to    */
+/* the first line of a shallower depth. The parent chain remains the      */
+/* reference: a sibling's subtree is not part of the line's subtree.      */
 /* -------------------------------------------------------------------- */
 
 function depthOf(line) {
@@ -242,12 +242,12 @@ function subtreeRows(line) {
 }
 
 // The displayed previous sibling of a line: the nearest preceding line of the
-// outline sharing the same parent (data-parent). Siblings are not necessarily
-// adjacent in the flat rendering — a line inserted below X is displayed before
-// X's own sub-lines — so the search walks backwards instead of looking at the
-// immediate predecessor. It stops at the first line shallower than `line`
-// (its parent, which closes the parent's region). Returns null when the line is
-// the first of its siblings, which is exactly when indenting is impossible.
+// outline sharing the same parent (data-parent). Siblings are not adjacent in
+// the flat rendering — each one carries its own sub-tree in between — so the
+// search walks backwards instead of looking at the immediate predecessor. It
+// stops at the first line shallower than `line` (its parent, which closes the
+// parent's region). Returns null when the line is the first of its siblings,
+// which is exactly when indenting is impossible.
 function previousSiblingRow(line) {
   if (!line) return null;
   const parent = line.dataset.parent || '';

@@ -365,11 +365,13 @@ test('6.1 l’export contient tout l’espace et rien d’un autre compte', asyn
   expect(child.children.map((node) => node.title)).toEqual(['Sous-tâche']);
   expect(alphaNodes.find((node) => node.title === 'Tâche sœur').status).toBe('done');
   const ids = Object.fromEntries(alphaNodes.map((node) => [node.title, node.id]));
+  // The exported display order is the depth-first traversal of the tree: the
+  // whole subtree of "Projet Alpha" comes before the next root, "Tâche sœur".
   expect(alpha.displayOrder).toEqual([
     ids['Projet Alpha'],
-    ids['Tâche sœur'],
     ids['Tâche enfant'],
     ids['Sous-tâche'],
+    ids['Tâche sœur'],
   ]);
 
   const beta = doc.archives[0];

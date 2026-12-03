@@ -729,6 +729,42 @@ test('4.4 le bouton « ← » du menu garde la ligne sur sa ligne', async ({ pag
   expect(await rowIds(page)).toEqual(['a', 'b1', 'b2']);
 });
 
+// The outline is rendered as a depth-first traversal: a task's sub-tasks always
+// come right after it, so they can never be displayed under another task. These
+// two cases are the reported "mélange des tâches": Entrée on a task that has
+// sub-tasks, and MAJ+Tab on a child that is not the last one.
+test('4.5 Entrée sur une tâche avec sous-tâches affiche la nouvelle ligne après elles', async ({
+  page,
+}) => {
+  await resetDomainTo(LINES_FIXTURE);
+  await page.goto(domainPath);
+
+  await enterEdit(page, 'a');
+  await page.keyboard.press('Enter');
+
+  const input = page.locator('#outline .title-input');
+  await expect(input).toBeFocused();
+  const newId = await input.evaluate((el) => el.closest('.line').dataset.id);
+  expect(await rowIds(page)).toEqual(['a', 'b1', 'b2', newId]);
+  await expect(line(page, newId)).toHaveAttribute('data-depth', '0');
+  await expect(line(page, newId)).toHaveAttribute('data-parent', '');
+});
+
+test('4.6 MAJ+Tab sur le premier enfant l’affiche après le bloc de son ancien parent', async ({
+  page,
+}) => {
+  await resetDomainTo(LINES_FIXTURE);
+  await page.goto(domainPath);
+
+  await enterEdit(page, 'b1');
+  await page.keyboard.press('Shift+Tab');
+
+  await expect(line(page, 'b1')).toHaveAttribute('data-depth', '0');
+  await expect(line(page, 'b1')).toHaveAttribute('data-parent', '');
+  // b2 reste attaché à a : la ligne désindentée ne s'intercale pas entre eux.
+  expect(await rowIds(page)).toEqual(['a', 'b2', 'b1']);
+});
+
 /* ------------------------------------------------------------------ */
 /* 7. Indentation step and first-rank margin vs window width          */
 /*    (openspec/changes/halve-indent-on-narrow-screens, then            */
