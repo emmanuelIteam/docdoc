@@ -32,7 +32,9 @@ services:
       - "19000:9000" # S3 API
       - "19001:9001" # Web console
     volumes:
-      - minio-data:/data
+          # Données stockées dans le home de l'utilisateur hôte (~ = C:\Users\pwzf831
+          # sous Docker Desktop Windows) au lieu d'un volume nommé Docker.
+          - ~/minio-data:/data
     healthcheck:
       # Sonde native du serveur via le curl statique embarqué : c'est l'endpoint
       # que `mc ready` interroge, sans dépendre du client ni d'identifiants.
@@ -119,7 +121,3 @@ services:
       timeout: 5s
       retries: 3
       start_period: 5s
-
-volumes:
-  minio-data:
-    name: gestion-prj-perso-minio-data
