@@ -9,8 +9,8 @@ use tokio::sync::Mutex;
 
 use crate::accounts;
 use crate::model::{
-    ensure_display_order, normalize_domain, normalize_theme, rebuild_domain_list, Domain,
-    DomainSummary, Theme,
+    ancestor_chain, ensure_display_order, find_node, index_outline, normalize_domain,
+    normalize_theme, rebuild_domain_list, Domain, DomainSummary, IndexEntry, Node, Theme,
 };
 use crate::storage::{self, Storage};
 
@@ -208,6 +208,107 @@ impl Space {
 
 pub type SharedSpace = Arc<Mutex<Space>>;
 
+/* ------------------------------------------------------------------ */
+/* Tableau GTD : une branche, une carte                                 */
+/* ------------------------------------------------------------------ */
+
+/// Les deux rubriques du tableau GTD, dans l'ordre d'affichage.
+pub const GTD_RUBRIQUES: [&str; 2] = ["in_progress", "waiting"];
+
+/// Une carte du tableau GTD : le domaine, le nœud listé, ses ancêtres (du
+/// projet de niveau 1 au parent immédiat) et sa rubrique.
+#[derive(Clone, Debug)]
+pub struct BoardTask {
+    pub domain: Domain,
+    pub node: Node,
+    pub ancestors: Vec<IndexEntry>,
+    pub rubrique: &'static str,
+}
+
+/// Vrai si un descendant du nœud, à toute profondeur, porte l'un des deux
+/// sous-états d'« En cours ».
+pub fn has_active_descendant(node: &Node) -> bool {
+    node.children.iter().any(|child| {
+        child.status == "in_progress" || child.status == "waiting" || has_active_descendant(child)
+    })
+}
+
+/// La rubrique d'une ligne active, ou `None` si elle n'est pas listée. Une ligne
+/// dont un descendant est actif n'est pas listée : la branche est représentée
+/// par sa ligne active la plus profonde.
+pub fn home_rubrique(node: &Node) -> Option<&'static str> {
+    if has_active_descendant(node) {
+        return None;
+    }
+    match node.status.as_str() {
+        "in_progress" => Some("in_progress"),
+        "waiting" => Some("waiting"),
+        _ => None,
+    }
+}
+
+/// Cartes des deux rubriques, ordre naturel (domaines triés puis parcours
+/// préfixe) puis ordre manuel du compte. Source unique de la page GTD et de
+/// l'outil MCP `list_active_tasks`.
+pub fn board_tasks(space: &Space) -> [Vec<BoardTask>; 2] {
+    let mut buckets: [Vec<BoardTask>; 2] = [Vec::new(), Vec::new()];
+    for summary in &space.domain_list {
+        let Some(domain) = space.domains.get(&summary.id) else {
+            continue;
+        };
+        let index = index_outline(&domain.projects);
+        let order = ensure_display_order(&domain.projects, &domain.display_order);
+        for id in order {
+            if !index.contains_key(&id) {
+                continue;
+            }
+            let Some(node) = find_node(&domain.projects, &id).cloned() else {
+                continue;
+            };
+            let Some(rubrique) = home_rubrique(&node) else {
+                continue;
+            };
+            let bucket = match rubrique {
+                "in_progress" => 0,
+                _ => 1,
+            };
+            buckets[bucket].push(BoardTask {
+                domain: domain.clone(),
+                node,
+                ancestors: ancestor_chain(&index, &id),
+                rubrique,
+            });
+        }
+    }
+    for (position, rubrique) in GTD_RUBRIQUES.iter().enumerate() {
+        let recorded = space.home_order.for_rubrique(rubrique);
+        buckets[position] = reorder_board_bucket(std::mem::take(&mut buckets[position]), recorded);
+    }
+    buckets
+}
+
+fn reorder_board_bucket(entries: Vec<BoardTask>, recorded: &[String]) -> Vec<BoardTask> {
+    let natural: Vec<String> = entries.iter().map(|entry| entry.node.id.clone()).collect();
+    let ordered = ordered_ids(recorded, &natural);
+    let mut by_id: HashMap<String, BoardTask> = entries
+        .into_iter()
+        .map(|entry| (entry.node.id.clone(), entry))
+        .collect();
+    ordered
+        .into_iter()
+        .filter_map(|id| by_id.remove(&id))
+        .collect()
+}
+
+pub fn board_order_ids(space: &Space, rubrique: &str) -> Vec<String> {
+    let buckets = board_tasks(space);
+    let position = if rubrique == "waiting" { 1 } else { 0 };
+    buckets[position]
+        .iter()
+        .map(|entry| entry.node.id.clone())
+        .collect()
+}
+
 /// Charge (ou retourne le cache de) l'espace d'un compte.
 pub async fn load_space(storage: &Storage, user_id: &str, email: &str) -> Result<Space, String> {
     Ok(Space::load(storage, user_id, email).await)
@@ -264,5 +365,87 @@ mod tests {
             HomeOrder::from_value(None).in_progress,
             Vec::<String>::new()
         );
+    }
+
+    fn node(id: &str, title: &str, status: &str, children: Vec<Node>) -> Node {
+        Node {
+            id: id.to_string(),
+            title: title.to_string(),
+            status: status.to_string(),
+            collapsed: false,
+            children,
+            extra: serde_json::Map::new(),
+        }
+    }
+
+    fn space_with(projects: Vec<Node>) -> Space {
+        let domain = Domain {
+            id: "d1".to_string(),
+            name: "Maison".to_string(),
+            slug: "maison".to_string(),
+            order: 0.0,
+            labels: Vec::new(),
+            projects,
+            display_order: Vec::new(),
+        };
+        let mut space = Space {
+            user_id: "u".to_string(),
+            email: "u@example.test".to_string(),
+            domains: HashMap::new(),
+            domain_list: vec![DomainSummary {
+                id: "d1".to_string(),
+                name: "Maison".to_string(),
+                slug: "maison".to_string(),
+                order: 0.0,
+                labels: Vec::new(),
+            }],
+            themes: Vec::new(),
+            home_order: HomeOrder::default(),
+        };
+        space.domains.insert("d1".to_string(), domain);
+        space
+    }
+
+    #[test]
+    fn board_lists_active_lines_without_active_descendant() {
+        let space = space_with(vec![
+            node(
+                "p",
+                "Projet",
+                "in_progress",
+                vec![node("c", "Enfant", "in_progress", vec![])],
+            ),
+            node("q", "Autre", "todo", vec![]),
+            node("r", "Fini", "done", vec![]),
+            node("w", "Attente", "waiting", vec![]),
+        ]);
+        let buckets = board_tasks(&space);
+        let ids = |index: usize| -> Vec<String> {
+            buckets[index]
+                .iter()
+                .map(|entry| entry.node.id.clone())
+                .collect()
+        };
+        assert_eq!(ids(0), vec!["c".to_string()]);
+        assert_eq!(ids(1), vec!["w".to_string()]);
+        let child = &buckets[0][0];
+        assert_eq!(
+            child
+                .ancestors
+                .iter()
+                .map(|entry| entry.title.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Projet"]
+        );
+    }
+
+    #[test]
+    fn board_applies_the_manual_order() {
+        let mut space = space_with(vec![
+            node("a", "A", "in_progress", vec![]),
+            node("b", "B", "in_progress", vec![]),
+        ]);
+        space.home_order.in_progress = vec!["b".to_string()];
+        assert_eq!(board_order_ids(&space, "in_progress"), vec!["b", "a"]);
     }
 }

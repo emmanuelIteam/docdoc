@@ -7,10 +7,10 @@
 use crate::accounts::Account;
 use crate::config::DEFAULT_THEME_COLORS;
 use crate::model::{
-    ancestor_chain, ensure_display_order, find_node, hidden_node_ids, index_outline,
-    rubrique_label, status_icon, status_label, Domain, DomainSummary, IndexEntry, Theme,
+    ensure_display_order, hidden_node_ids, index_outline, rubrique_label, status_icon,
+    status_label, Domain, DomainSummary, IndexEntry, Theme,
 };
-use crate::space::{ordered_ids, Space};
+use crate::space::{board_tasks, Space, GTD_RUBRIQUES};
 
 /* ------------------------------------------------------------------ */
 /* Échappement et liens de tâche                                       */
@@ -649,100 +649,13 @@ pub fn render_page(
 /* Accueil                                                             */
 /* ------------------------------------------------------------------ */
 
-// The two rubriques of the home board: the sub-states of "En cours". Their
-// labels come from `rubrique_label`, so the board and the help text cannot drift.
-const GTD_RUBRIQUES: [&str; 2] = ["in_progress", "waiting"];
-
-// True when a descendant of `node`, at any depth, carries one of the two
-// sub-states of "En cours". Such a line is represented by its deepest active
-// line and is not listed itself.
-fn has_active_descendant(node: &crate::model::Node) -> bool {
-    node.children.iter().any(|child| {
-        child.status == "in_progress" || child.status == "waiting" || has_active_descendant(child)
-    })
-}
-
-// The rubrique of an active line, or None when the line is not listed on the
-// home board. Only the two sub-states of "En cours" are listed: `in_progress`
-// ("À faire") and `waiting` ("En attente"), whether the line is a leaf or a
-// parent. A line with an active descendant is not listed: the branch is
-// represented by its deepest active line. `todo` ("En projet"), `done`, legacy
-// `someday` (normalized to `todo`) and archived domains never appear.
-pub(crate) fn home_rubrique(node: &crate::model::Node) -> Option<&'static str> {
-    if has_active_descendant(node) {
-        return None;
-    }
-    match node.status.as_str() {
-        "in_progress" => Some("in_progress"),
-        "waiting" => Some("waiting"),
-        _ => None,
-    }
-}
-
-// Group every listed leaf into the two rubriques in the natural order — sidebar
-// domain order, then the outline's display order — then apply the account's
-// manual order. The natural order is what a rubrique shows until a card is
-// moved; the recorded order then takes precedence, and any card without a
-// recorded position is appended at the end.
-fn home_tasks(space: &Space) -> [Vec<(Domain, crate::model::Node, Vec<IndexEntry>)>; 2] {
-    let mut buckets: [Vec<(Domain, crate::model::Node, Vec<IndexEntry>)>; 2] =
-        [Vec::new(), Vec::new()];
-    for summary in &space.domain_list {
-        let Some(domain) = space.domains.get(&summary.id) else {
-            continue;
-        };
-        let index = index_outline(&domain.projects);
-        let order = ensure_display_order(&domain.projects, &domain.display_order);
-        for id in order {
-            if !index.contains_key(&id) {
-                continue;
-            }
-            let Some(node) = find_node(&domain.projects, &id).cloned() else {
-                continue;
-            };
-            let Some(rubrique) = home_rubrique(&node) else {
-                continue;
-            };
-            let bucket = match rubrique {
-                "in_progress" => 0,
-                _ => 1,
-            };
-            buckets[bucket].push((domain.clone(), node, ancestor_chain(&index, &id)));
-        }
-    }
-    for (position, rubrique) in GTD_RUBRIQUES.iter().enumerate() {
-        let recorded = space.home_order.for_rubrique(rubrique);
-        buckets[position] = reorder_home_bucket(std::mem::take(&mut buckets[position]), recorded);
-    }
-    buckets
-}
-
-fn reorder_home_bucket(
-    entries: Vec<(Domain, crate::model::Node, Vec<IndexEntry>)>,
-    recorded: &[String],
-) -> Vec<(Domain, crate::model::Node, Vec<IndexEntry>)> {
-    let natural: Vec<String> = entries.iter().map(|(_, node, _)| node.id.clone()).collect();
-    let ordered = ordered_ids(recorded, &natural);
-    let mut by_id: std::collections::HashMap<String, _> = entries
-        .into_iter()
-        .map(|entry| (entry.1.id.clone(), entry))
-        .collect();
-    ordered
-        .into_iter()
-        .filter_map(|id| by_id.remove(&id))
-        .collect()
-}
+pub(crate) use crate::space::home_rubrique;
 
 /// Identifiants des cartes de la rubrique dans leur ordre affiché, après
 /// application de l'ordre manuel. Utilisé par la route de positionnement pour
 /// réinsérer une carte à l'index demandé.
 pub fn home_order_ids(space: &Space, rubrique: &str) -> Vec<String> {
-    let buckets = home_tasks(space);
-    let position = if rubrique == "waiting" { 1 } else { 0 };
-    buckets[position]
-        .iter()
-        .map(|(_, node, _)| node.id.clone())
-        .collect()
+    crate::space::board_order_ids(space, rubrique)
 }
 
 // One card of the board. The title is the deep link; the grip, the up/down
@@ -854,7 +767,7 @@ fn home_task_card(
 }
 
 pub fn render_home_board(space: &Space) -> String {
-    let buckets = home_tasks(space);
+    let buckets = board_tasks(space);
     let mut columns = String::new();
     for (index, id) in GTD_RUBRIQUES.iter().enumerate() {
         let id = *id;
@@ -863,8 +776,15 @@ pub fn render_home_board(space: &Space) -> String {
         let cards = entries
             .iter()
             .enumerate()
-            .map(|(position, (domain, node, ancestors))| {
-                home_task_card(domain, node, ancestors, id, position, entries.len())
+            .map(|(position, entry)| {
+                home_task_card(
+                    &entry.domain,
+                    &entry.node,
+                    &entry.ancestors,
+                    id,
+                    position,
+                    entries.len(),
+                )
             })
             .collect::<String>();
         let body = if cards.is_empty() {
@@ -1147,7 +1067,82 @@ fn render_archive_rows(space: &Space, archives: &[ArchiveSummary]) -> String {
         .collect()
 }
 
-pub fn render_admin_page(space: &Space, archives: &[ArchiveSummary], restored: bool) -> String {
+pub struct McpAdmin<'a> {
+    pub origin: &'a str,
+    pub tokens: &'a [crate::mcp_auth::McpTokenRecord],
+    pub new_secret: Option<&'a str>,
+}
+
+fn render_mcp_section(mcp: &McpAdmin<'_>) -> String {
+    let secret_notice = match mcp.new_secret {
+        Some(secret) => format!(
+            "<p class=\"admin-notice\" role=\"status\">Jeton créé. Copiez-le maintenant : il ne sera plus affiché ensuite.<br><code id=\"mcp-new-token\">{secret}</code></p>",
+            secret = escape_html(secret)
+        ),
+        None => String::new(),
+    };
+    let rows = if mcp.tokens.is_empty() {
+        "<p class=\"admin-empty\">Aucun jeton — créez-en un ci-dessus pour connecter un agent.</p>"
+            .to_string()
+    } else {
+        let body = mcp
+            .tokens
+            .iter()
+            .map(|token| {
+                format!(
+                    "<tr><td>{label}</td><td><time>{created}</time></td><td>{used}</td><td>\
+                     <form method=\"post\" action=\"/api/mcp/tokens/{id}/revoke\" class=\"admin-inline\">\
+                     <button type=\"submit\" class=\"btn danger\">Révoquer</button></form></td></tr>",
+                    label = escape_html(&token.label),
+                    created = escape_html(&token.created_at),
+                    used = token
+                        .last_used_at
+                        .as_deref()
+                        .map(escape_html)
+                        .unwrap_or_else(|| "Jamais".to_string()),
+                    id = escape_html(&token.id),
+                )
+            })
+            .collect::<String>();
+        format!(
+            "<div class=\"admin-table-scroll\"><table class=\"admin-table\" id=\"admin-mcp-tokens\">\
+             <thead><tr><th scope=\"col\">Libellé</th><th scope=\"col\">Créé</th><th scope=\"col\">Dernière utilisation</th><th scope=\"col\">Action</th></tr></thead>\
+             <tbody>{body}</tbody></table></div>"
+        )
+    };
+    let snippet = format!(
+        "{{\n  \"mcpServers\": {{\n    \"docdoc\": {{\n      \"type\": \"http\",\n      \"url\": \"{origin}/mcp\",\n      \"headers\": {{ \"Authorization\": \"Bearer <jeton>\" }}\n    }}\n  }}\n}}",
+        origin = escape_html(mcp.origin)
+    );
+    format!(
+        "<section class=\"admin-section\" id=\"admin-mcp\">
+    <h2>Accès agent (MCP)</h2>
+    <p class=\"admin-hint\">Connectez un agent IA au serveur MCP de cet espace. L'URL est <code>{origin}/mcp</code> et chaque requête porte l'en-tête <code>Authorization: Bearer &lt;jeton&gt;</code>. Un jeton donne accès aux tâches de ce compte uniquement ; révoquez-le dès qu'il n'est plus utilisé.</p>
+    {secret_notice}
+    <form method=\"post\" action=\"/api/mcp/tokens\" class=\"admin-create\">
+      <input name=\"label\" placeholder=\"Nom du jeton (ex. Claude Desktop)\" required maxlength=\"60\" autocomplete=\"off\" aria-label=\"Nom du nouveau jeton MCP\">
+      <button type=\"submit\" class=\"btn\">Créer un jeton</button>
+    </form>
+    {rows}
+    <details class=\"admin-restore\">
+      <summary>Configuration d'un client MCP</summary>
+      <p class=\"admin-hint\">Collez cet extrait dans la configuration de votre client, puis remplacez <code>&lt;jeton&gt;</code> par le secret affiché à la création.</p>
+      <pre id=\"admin-mcp-snippet\">{snippet}</pre>
+    </details>
+  </section>",
+        origin = escape_html(mcp.origin),
+        secret_notice = secret_notice,
+        rows = rows,
+        snippet = escape_html(&snippet),
+    )
+}
+
+pub fn render_admin_page(
+    space: &Space,
+    archives: &[ArchiveSummary],
+    restored: bool,
+    mcp: &McpAdmin<'_>,
+) -> String {
     let themes_section = format!(
         "<section class=\"admin-section\" id=\"admin-themes\">
     <h2>Thèmes</h2>
@@ -1242,10 +1237,12 @@ pub fn render_admin_page(space: &Space, archives: &[ArchiveSummary], restored: b
         }
     );
 
+    let mcp_section = render_mcp_section(mcp);
+
     render_shell(
         space,
         &format!(
-            "<div class=\"admin\">{themes_section}{domains_section}{archives_section}{backup_section}</div>"
+            "<div class=\"admin\">{themes_section}{domains_section}{archives_section}{backup_section}{mcp_section}</div>"
         ),
         None,
         &ShellOptions {

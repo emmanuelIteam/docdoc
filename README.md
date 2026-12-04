@@ -253,7 +253,7 @@ L'application répond sur <http://localhost:3000>. Arrêter d'abord `npm start` 
 | `env.js` | Chargement minimal de `.env`, sans dépendance. |
 | `public/` | Assets statiques, `sw.js`, manifeste PWA, `offline.html`. |
 | `data/` | Données historiques, importées une seule fois contre un bucket vide. |
-| `scripts/` | Amorçage de compte, minification des assets, icônes PWA. |
+| `scripts/` | Amorçage de compte, minification des assets, icônes PWA, vérification MCP (`mcp-smoke.mjs`). |
 | `test/` | Parcours d'accès (`passkey-flow.js`) et tests Playwright (`test/e2e`). |
 | `rust/` | Portage Rust : serveur axum, tests, scripts de validation manuels (`rust/test/manual`). |
 | `main.tf` | Infrastructure Scaleway (conteneur Serverless, bucket, IAM, DNS, emails). |
@@ -264,6 +264,7 @@ L'application répond sur <http://localhost:3000>. Arrêter d'abord `npm start` 
 - [Déployer l'infrastructure sur Scaleway](docs/deployer-infrastructure.md) : identifiants IAM, secrets SOPS, `tofu apply`, domaine personnalisé, coûts, destruction.
 - [Publier une version](docs/publier-une-version.md) : tag git, pipeline GitHub, secrets, vérification, déploiement manuel, retour arrière.
 - [Exploitation : passkeys, données, PWA](docs/exploitation.md) : parcours d'accès, structure du bucket, configuration de référence, service worker.
+- [Serveur MCP](docs/mcp.md) : connecter un agent IA, jetons, outils, erreurs et vérification locale.
 
 Quand une commande ou un réglage change dans le code, mets à jour le document qui la porte : ce README pour le développement, la procédure concernée pour le cloud.
 
