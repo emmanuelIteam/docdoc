@@ -1,4 +1,4 @@
-﻿# Tasks
+# Tasks
 
 ## 1. Dépendances et squelette
 
@@ -25,7 +25,7 @@
 - [x] 3.5 Implémenter `update_task_status` (quatre statuts, portée `head` par défaut ou `subtree`, domaine facultatif, `updated_count`, écriture avant publication) ; vérifier par des tests : `done` sur la tête seule, `in_progress`, `waiting`, cascade `subtree` à deux profondeurs, statut invalide, tâche inconnue, échec d'écriture sans modification mémoire.
 - [x] 3.6 Implémenter `get_task_tree` (racine domaine/projet/tâche, profondeur 3→10, nœuds 500→2 000, enfants coupés omis, `node_count` et `truncated`) ; vérifier par des tests : arbre complet, profondeur limitée, racine projet, racine tâche, troncature par budget.
 - [x] 3.7 Extraire le calcul des cartes GTD de `html.rs` (`home_rubrique`, `has_active_descendant`, `home_tasks`, `reorder_home_bucket`, `ancestor_chain`) en helper partagé `space::board_tasks`, faire consommer ce helper par `render_home_board`, puis implémenter `list_active_tasks` (rubriques « À faire » et « En attente », filtres domaine/rubrique, une branche une carte, ordre manuel, `position`) ; vérifier par des tests : mère sans descendant actif listée, branche à une seule carte, `todo`/`done` exclus, filtre de domaine, `rubrique` invalide, tableau vide, ordre manuel reflété dans les positions — et par la suite GTD existante de `html.rs`, inchangée.
-- [x] 3.8 Déclarer les schémas d'entrée/sortie `schemars` (`additionalProperties: false`, bornes documentées) et mapper chaque échec en `CallToolResult` `isError: true` avec `{ code, message, candidates? }` ; vérifier par un test `tools/list` que les sept outils et aucun outil destructif sont exposés, et par des tests d'appel que chaque code d'erreur est atteignable.
+- [x] 3.8 Déclarer les schémas d'entrée `schemars` (`additionalProperties: false`, bornes documentées) et mapper chaque échec en `CallToolResult` `isError: true` avec `{ code, message, candidates? }` ; vérifier par un test `tools/list` que les sept outils et aucun outil destructif sont exposés, et par des tests d'appel que chaque code d'erreur est atteignable.
 - [x] 3.9 Vérifier que chaque outil retrouve `McpAuth` via les `http::request::Parts` injectées par `rmcp` et n'utilise que le compte du jeton ; vérifier par un test de routeur avec deux jetons et deux comptes : chaque appel ne voit que son espace, et un champ `userId`/`account`/`space` est refusé.
 
 ## 4. Administration des jetons
