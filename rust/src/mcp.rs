@@ -1,4 +1,5 @@
-//! Serveur MCP : sept outils bornés pour manipuler les tâches d'un compte.
+//! Serveur MCP : neuf outils bornés pour manipuler les domaines, les projets et
+//! les tâches d'un compte.
 //!
 //! Les outils ne reçoivent jamais d'identifiant de compte : le middleware
 //! `mcp_auth` a résolu le jeton et déposé `McpAuth` dans les extensions de la
@@ -21,8 +22,8 @@ use tracing::info;
 use crate::app::AppState;
 use crate::mcp_auth::McpAuth;
 use crate::model::{
-    ensure_display_order, find_node, find_path, node_at, node_at_mut, rubrique_label, set_status,
-    Domain, Node, VALID_STATUSES,
+    ensure_display_order, find_node, find_path, make_domain, node_at, node_at_mut, rubrique_label,
+    set_status, Domain, Node, VALID_STATUSES,
 };
 use crate::space::{board_tasks, Space, GTD_RUBRIQUES};
 use crate::storage;
@@ -126,6 +127,22 @@ pub struct CreateTaskArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct CreateDomainArgs {
+    /// Nom du nouveau domaine (500 caractères au plus).
+    pub name: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateProjectArgs {
+    /// Slug ou nom du domaine.
+    pub domain: String,
+    /// Titre du nouveau projet de premier niveau (500 caractères au plus).
+    pub title: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct SearchTasksArgs {
     /// Mots-clés séparés par des espaces ; tous doivent figurer dans le titre.
     pub keywords: String,
@@ -187,6 +204,18 @@ fn normalize(value: &str) -> String {
 
 fn domain_summary(domain: &Domain) -> Value {
     json!({ "id": domain.id, "name": domain.name, "slug": domain.slug })
+}
+
+/// L'entrée de domaine des lectures : identité, ordre d'affichage et nombre de
+/// projets de premier niveau.
+fn domain_entry(domain: &Domain) -> Value {
+    json!({
+        "id": domain.id,
+        "name": domain.name,
+        "slug": domain.slug,
+        "order": domain.order,
+        "project_count": domain.projects.len(),
+    })
 }
 
 fn resolve_domain<'a>(space: &'a Space, query: &str) -> Result<&'a Domain, ToolFailure> {
@@ -320,15 +349,7 @@ pub fn list_domains(space: &Space) -> Value {
         .domain_list
         .iter()
         .filter_map(|summary| space.domains.get(&summary.id))
-        .map(|domain| {
-            json!({
-                "id": domain.id,
-                "name": domain.name,
-                "slug": domain.slug,
-                "order": domain.order,
-                "project_count": domain.projects.len(),
-            })
-        })
+        .map(domain_entry)
         .collect();
     json!({ "domains": domains })
 }
@@ -594,6 +615,108 @@ async fn publish_domain(
     space.domains.insert(domain.id.clone(), domain.clone());
     space.rebuild_domain_list();
     Ok(())
+}
+
+pub async fn create_domain(
+    state: &AppState,
+    space: &mut Space,
+    args: &CreateDomainArgs,
+) -> Outcome {
+    let name = args.name.trim();
+    if name.is_empty() {
+        return Err(ToolFailure::new(
+            "invalid_name",
+            "Le nom du domaine ne peut pas être vide.",
+        ));
+    }
+    if name.chars().count() > MAX_TITLE_CHARS {
+        return Err(ToolFailure::new(
+            "invalid_name",
+            format!("Le nom du domaine ne peut pas dépasser {MAX_TITLE_CHARS} caractères."),
+        ));
+    }
+    let wanted = normalize(name);
+    if space
+        .domains
+        .values()
+        .any(|domain| normalize(&domain.name) == wanted)
+    {
+        return Err(ToolFailure::new(
+            "duplicate_domain",
+            format!("Un domaine « {name} » existe déjà dans cet espace."),
+        ));
+    }
+
+    let domain = make_domain(&space.domains, &space.domain_list, name);
+    let entry = domain_entry(&domain);
+    publish_domain(state, space, domain).await?;
+    Ok(json!({ "domain": entry }))
+}
+
+pub async fn create_project(
+    state: &AppState,
+    space: &mut Space,
+    args: &CreateProjectArgs,
+) -> Outcome {
+    let title = args.title.trim();
+    if title.is_empty() {
+        return Err(ToolFailure::new(
+            "invalid_title",
+            "Le titre ne peut pas être vide.",
+        ));
+    }
+    if title.chars().count() > MAX_TITLE_CHARS {
+        return Err(ToolFailure::new(
+            "invalid_title",
+            format!("Le titre ne peut pas dépasser {MAX_TITLE_CHARS} caractères."),
+        ));
+    }
+    let domain_id = resolve_domain(space, &args.domain)?.id.clone();
+    let mut domain = space
+        .domains
+        .get(&domain_id)
+        .cloned()
+        .ok_or_else(|| ToolFailure::new("domain_not_found", "Domaine introuvable."))?;
+    let wanted = normalize(title);
+    if domain
+        .projects
+        .iter()
+        .any(|project| normalize(&project.title) == wanted)
+    {
+        return Err(ToolFailure::new(
+            "duplicate_project",
+            format!(
+                "Un projet « {title} » existe déjà dans le domaine « {} ».",
+                domain.name
+            ),
+        ));
+    }
+
+    let node = Node::new(title.to_string());
+    let project_id = node.id.clone();
+    domain.projects.push(node);
+    publish_domain(state, space, domain).await?;
+
+    let domain = space
+        .domains
+        .get(&domain_id)
+        .ok_or_else(|| ToolFailure::new("domain_not_found", "Domaine introuvable."))?;
+    let project = domain
+        .projects
+        .iter()
+        .find(|project| project.id == project_id)
+        .ok_or_else(|| ToolFailure::new("project_not_found", "Projet introuvable."))?;
+    let path = vec![project];
+    Ok(json!({
+        "project": {
+            "id": project.id,
+            "title": project.title,
+            "status": project.status,
+            "domain": domain_summary(domain),
+            "path": path_json(&path),
+            "depth": path.len().saturating_sub(1),
+        }
+    }))
 }
 
 pub async fn create_task(state: &AppState, space: &mut Space, args: &CreateTaskArgs) -> Outcome {
@@ -887,6 +1010,62 @@ impl McpServer {
     }
 
     #[tool(
+        description = "Crée un domaine vide avec un slug unique et l'ordre suivant ; refuse un nom vide, trop long ou déjà utilisé."
+    )]
+    async fn create_domain(
+        &self,
+        Parameters(args): Parameters<CreateDomainArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, McpError> {
+        let Some(auth) = Self::auth(&context) else {
+            return fail(ToolFailure::new("unauthorized", "Jeton MCP absent."));
+        };
+        let started = Instant::now();
+        let handle = self.state.space_for(&auth.user_id, &auth.email).await;
+        let mut space = handle.lock().await;
+        let result = create_domain(&self.state, &mut space, &args).await;
+        match &result {
+            Ok(_) => Self::log("create_domain", &auth, "ok", None, started),
+            Err(failure) => Self::log("create_domain", &auth, "error", Some(failure.code), started),
+        }
+        match result {
+            Ok(value) => ok(value),
+            Err(failure) => fail(failure),
+        }
+    }
+
+    #[tool(
+        description = "Crée un projet de premier niveau à la fin des projets d'un domaine ; refuse un domaine inconnu, un titre vide et un titre déjà pris."
+    )]
+    async fn create_project(
+        &self,
+        Parameters(args): Parameters<CreateProjectArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, McpError> {
+        let Some(auth) = Self::auth(&context) else {
+            return fail(ToolFailure::new("unauthorized", "Jeton MCP absent."));
+        };
+        let started = Instant::now();
+        let handle = self.state.space_for(&auth.user_id, &auth.email).await;
+        let mut space = handle.lock().await;
+        let result = create_project(&self.state, &mut space, &args).await;
+        match &result {
+            Ok(_) => Self::log("create_project", &auth, "ok", None, started),
+            Err(failure) => Self::log(
+                "create_project",
+                &auth,
+                "error",
+                Some(failure.code),
+                started,
+            ),
+        }
+        match result {
+            Ok(value) => ok(value),
+            Err(failure) => fail(failure),
+        }
+    }
+
+    #[tool(
         description = "Recherche des tâches par mots-clés dans leur titre, avec filtres optionnels de domaine, projet et statut.",
         annotations(read_only_hint = true)
     )]
@@ -972,7 +1151,7 @@ impl McpServer {
 
 #[tool_handler(
     name = "docdoc",
-    instructions = "Serveur MCP de docdoc : listez les domaines et projets, créez et recherchez des tâches, changez leur statut et explorez l'arborescence."
+    instructions = "Serveur MCP de docdoc : créez des domaines, des projets et des tâches, listez les domaines et projets, cherchez des tâches, changez leur statut et explorez l'arborescence."
 )]
 impl ServerHandler for McpServer {}
 
@@ -1195,6 +1374,184 @@ mod tests {
         state.storage.set_fail_writes(false);
     }
 
+    #[tokio::test]
+    async fn create_domain_creates_a_unique_empty_domain() {
+        let state = test_state();
+        let mut space = test_space();
+        let created = create_domain(
+            &state,
+            &mut space,
+            &CreateDomainArgs {
+                name: "  Jardin  ".to_string(),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(created["domain"]["name"], "Jardin");
+        assert_eq!(created["domain"]["slug"], "jardin");
+        assert_eq!(created["domain"]["order"], 1.0);
+        assert_eq!(created["domain"]["project_count"], 0);
+
+        let id = created["domain"]["id"].as_str().unwrap().to_string();
+        let stored = state
+            .storage
+            .read_json(&storage::domain_key("u1", &id))
+            .await
+            .unwrap();
+        assert_eq!(stored["name"], "Jardin");
+        let listed = list_domains(&space);
+        assert!(listed["domains"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|domain| domain["slug"] == "jardin"));
+
+        let duplicate = create_domain(
+            &state,
+            &mut space,
+            &CreateDomainArgs {
+                name: "Jàrdin".to_string(),
+            },
+        )
+        .await;
+        assert_eq!(duplicate.unwrap_err().code, "duplicate_domain");
+        let empty = create_domain(
+            &state,
+            &mut space,
+            &CreateDomainArgs {
+                name: "   ".to_string(),
+            },
+        )
+        .await;
+        assert_eq!(empty.unwrap_err().code, "invalid_name");
+        assert_eq!(space.domains.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn create_domain_storage_error() {
+        let state = test_state();
+        let mut space = test_space();
+        state.storage.set_fail_writes(true);
+        let result = create_domain(
+            &state,
+            &mut space,
+            &CreateDomainArgs {
+                name: "Jardin".to_string(),
+            },
+        )
+        .await;
+        assert_eq!(result.unwrap_err().code, "storage_error");
+        assert_eq!(space.domains.len(), 1);
+        assert!(!list_domains(&space)["domains"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|domain| domain["slug"] == "jardin"));
+        state.storage.set_fail_writes(false);
+    }
+
+    #[tokio::test]
+    async fn create_project_appends_and_accepts_tasks() {
+        let state = test_state();
+        let mut space = test_space();
+        let created = create_project(
+            &state,
+            &mut space,
+            &CreateProjectArgs {
+                domain: "Maison".to_string(),
+                title: "Jardin".to_string(),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(created["project"]["title"], "Jardin");
+        assert_eq!(created["project"]["status"], "todo");
+        assert_eq!(created["project"]["depth"], 0);
+        assert_eq!(created["project"]["path"][0]["title"], "Jardin");
+        assert_eq!(created["project"]["domain"]["slug"], "maison");
+
+        let domain = space.domains.get("d1").unwrap();
+        assert_eq!(domain.projects.len(), 3);
+        assert_eq!(domain.projects[2].title, "Jardin");
+        let stored = state
+            .storage
+            .read_json(&storage::domain_key("u1", "d1"))
+            .await
+            .unwrap();
+        assert!(stored.to_string().contains("Jardin"));
+
+        let task = create_task(
+            &state,
+            &mut space,
+            &CreateTaskArgs {
+                domain: "maison".to_string(),
+                project: "Jardin".to_string(),
+                title: "Planter les tomates".to_string(),
+                parent_task_id: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(task["task"]["project"]["title"], "Jardin");
+        assert_eq!(task["task"]["path"][0]["title"], "Jardin");
+
+        let duplicate = create_project(
+            &state,
+            &mut space,
+            &CreateProjectArgs {
+                domain: "maison".to_string(),
+                title: "jArDin".to_string(),
+            },
+        )
+        .await;
+        assert_eq!(duplicate.unwrap_err().code, "duplicate_project");
+        let empty = create_project(
+            &state,
+            &mut space,
+            &CreateProjectArgs {
+                domain: "maison".to_string(),
+                title: " ".to_string(),
+            },
+        )
+        .await;
+        assert_eq!(empty.unwrap_err().code, "invalid_title");
+        let unknown = create_project(
+            &state,
+            &mut space,
+            &CreateProjectArgs {
+                domain: "Inconnu".to_string(),
+                title: "Jardin".to_string(),
+            },
+        )
+        .await;
+        assert_eq!(unknown.unwrap_err().code, "domain_not_found");
+    }
+
+    #[tokio::test]
+    async fn create_project_storage_error() {
+        let state = test_state();
+        let mut space = test_space();
+        let before = space.domains.get("d1").unwrap().projects.len();
+        state.storage.set_fail_writes(true);
+        let result = create_project(
+            &state,
+            &mut space,
+            &CreateProjectArgs {
+                domain: "maison".to_string(),
+                title: "Jardin".to_string(),
+            },
+        )
+        .await;
+        assert_eq!(result.unwrap_err().code, "storage_error");
+        let domain = space.domains.get("d1").unwrap();
+        assert_eq!(domain.projects.len(), before);
+        assert!(domain
+            .projects
+            .iter()
+            .all(|project| project.title != "Jardin"));
+        state.storage.set_fail_writes(false);
+    }
+
     #[test]
     fn auth_is_read_from_the_http_parts() {
         // Le middleware insère `McpAuth` dans les extensions de la requête HTTP ;
@@ -1308,11 +1665,13 @@ mod tests {
     }
 
     #[test]
-    fn tool_router_exposes_exactly_seven_tools() {
+    fn tool_router_exposes_exactly_nine_tools() {
         let tools = McpServer::tool_router().list_all();
         let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
-        assert_eq!(tools.len(), 7, "outils : {names:?}");
+        assert_eq!(tools.len(), 9, "outils : {names:?}");
         assert!(names.contains(&"list_active_tasks"));
+        assert!(names.contains(&"create_domain"));
+        assert!(names.contains(&"create_project"));
         assert!(!names.iter().any(|name| name.contains("delete")));
     }
 }
