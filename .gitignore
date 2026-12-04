@@ -1,5 +1,7 @@
 node_modules/
 .npm-cache/
+# Worktrees git dédiés aux changes OpenSpec (voir AGENTS.md)
+/.worktrees/
 data/projects.json
 # Sorties de Playwright (rapports et captures d'échec)
 test-results/
