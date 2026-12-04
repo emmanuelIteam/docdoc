@@ -15,11 +15,11 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use bytes::Bytes;
-use serde_json::{json, Value};
-use tokio::sync::Mutex;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::StreamableHttpServerConfig;
 use rmcp::transport::StreamableHttpService;
+use serde_json::{json, Value};
+use tokio::sync::Mutex;
 use tower_http::services::ServeDir;
 use tower_http::trace::TraceLayer;
 use tracing::{error, warn};
@@ -46,6 +46,9 @@ const BACKUP_FORMAT: &str = "docdoc-backup";
 const BACKUP_VERSION: i64 = 1;
 const BACKUP_MAX_BYTES: usize = 10 * 1024 * 1024;
 
+type McpFlash = (String, String, std::time::Instant);
+type McpFlashStore = Arc<Mutex<HashMap<String, McpFlash>>>;
+
 #[derive(Clone)]
 pub struct AppState {
     pub config: Arc<Config>,
@@ -57,7 +60,7 @@ pub struct AppState {
     pub mcp_limiter: Arc<McpLimiter>,
     /// Secret d'un jeton tout juste créé, affiché une seule fois. Clé : user id.
     /// Valeur : identifiant du jeton, secret, date d'expiration du flash.
-    pub mcp_flash: Arc<Mutex<HashMap<String, (String, String, std::time::Instant)>>>,
+    pub mcp_flash: McpFlashStore,
 }
 
 impl AppState {
@@ -252,10 +255,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/auth/passkeys/revoke", post(revoke_passkey_route))
         .route("/api/backup", get(export_backup_route))
         .route("/api/mcp/tokens", post(create_mcp_token_route))
-        .route(
-            "/api/mcp/tokens/{id}/revoke",
-            post(revoke_mcp_token_route),
-        )
+        .route("/api/mcp/tokens/{id}/revoke", post(revoke_mcp_token_route))
         .route("/api/home/order", post(home_order_route))
         .route("/domaine/{slug}", get(domain_page))
         .route("/domaine/{slug}/outline-fragment", get(outline_fragment))
@@ -2826,13 +2826,10 @@ mod http_tests {
     #[tokio::test]
     async fn mcp_endpoint_authenticates_and_calls_tools() {
         let state = mcp_test_state();
-        let (account, _) = accounts::ensure_account(
-            &state.storage,
-            "mcp@example.fr",
-            Some("mcp-user"),
-        )
-        .await
-        .unwrap();
+        let (account, _) =
+            accounts::ensure_account(&state.storage, "mcp@example.fr", Some("mcp-user"))
+                .await
+                .unwrap();
         let (_, secret) = mcp_auth::create_token(&state.storage, &account.user_id, "test")
             .await
             .unwrap();
@@ -2885,14 +2882,8 @@ mod http_tests {
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(body.contains("docdoc"), "{body}");
 
-        let (status, _, body) = mcp_request(
-            &app,
-            Some(&secret),
-            "tools/list",
-            json!({}),
-            None,
-        )
-        .await;
+        let (status, _, body) =
+            mcp_request(&app, Some(&secret), "tools/list", json!({}), None).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         for tool in [
             "list_domains",
@@ -2952,14 +2943,7 @@ mod http_tests {
         mcp_auth::revoke_token(&state.storage, &account.user_id, &tokens[0].id)
             .await
             .unwrap();
-        let (status, _, _) = mcp_request(
-            &app,
-            Some(&secret),
-            "tools/list",
-            json!({}),
-            None,
-        )
-        .await;
+        let (status, _, _) = mcp_request(&app, Some(&secret), "tools/list", json!({}), None).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
     }
 
@@ -2972,15 +2956,7 @@ mod http_tests {
         let cookie = signed_in_cookie(&state).await;
         let app = build_router(state.clone());
 
-        let (status, _, body) = call(
-            &app,
-            "GET",
-            "/administration",
-            Some(&cookie),
-            None,
-            "",
-        )
-        .await;
+        let (status, _, body) = call(&app, "GET", "/administration", Some(&cookie), None, "").await;
         assert_eq!(status, StatusCode::OK);
         assert!(body.contains("id=\"admin-mcp\""));
         assert!(body.contains("Aucun jeton"));
@@ -3004,44 +2980,20 @@ mod http_tests {
             .to_string();
         assert!(location.starts_with("/administration?mcp_token="));
 
-        let (status, headers, body) = call(
-            &app,
-            "GET",
-            &location,
-            Some(&cookie),
-            None,
-            "",
-        )
-        .await;
+        let (status, headers, body) = call(&app, "GET", &location, Some(&cookie), None, "").await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(
-            headers.get(header::CACHE_CONTROL).unwrap(),
-            "no-store"
-        );
+        assert_eq!(headers.get(header::CACHE_CONTROL).unwrap(), "no-store");
         assert!(body.contains("docdoc_mcp_"), "{body}");
         assert!(body.contains("Claude Desktop"));
 
-        let (status, _, body) = call(
-            &app,
-            "GET",
-            &location,
-            Some(&cookie),
-            None,
-            "",
-        )
-        .await;
+        let (status, _, body) = call(&app, "GET", &location, Some(&cookie), None, "").await;
         assert_eq!(status, StatusCode::OK);
-        assert!(!body.contains("docdoc_mcp_"), "le secret doit être affiché une fois");
+        assert!(
+            !body.contains("docdoc_mcp_"),
+            "le secret doit être affiché une fois"
+        );
 
-        let (status, _, body) = call(
-            &app,
-            "GET",
-            "/administration",
-            Some(&cookie),
-            None,
-            "",
-        )
-        .await;
+        let (status, _, body) = call(&app, "GET", "/administration", Some(&cookie), None, "").await;
         assert_eq!(status, StatusCode::OK);
         assert!(body.contains("id=\"admin-mcp-tokens\""), "{body}");
         let token_id = state
@@ -3070,6 +3022,48 @@ mod http_tests {
         assert!(mcp_auth::load_tokens(&state.storage, "user-test")
             .await
             .is_empty());
+    }
+
+    #[tokio::test]
+    async fn mcp_endpoint_can_be_disabled() {
+        let mut state = mcp_test_state();
+        Arc::get_mut(&mut state.config).unwrap().mcp_enabled = false;
+        let app = build_router(state);
+        let (status, _, _) = mcp_request(
+            &app,
+            None,
+            "initialize",
+            json!({
+                "protocolVersion": "2025-11-25",
+                "capabilities": {},
+                "clientInfo": { "name": "test", "version": "1" }
+            }),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn mcp_rate_limit_is_per_token() {
+        let state = mcp_test_state();
+        state.mcp_limiter.set_limit(1);
+        let (account, _) =
+            accounts::ensure_account(&state.storage, "rate@example.fr", Some("rate-user"))
+                .await
+                .unwrap();
+        let (_, secret) = mcp_auth::create_token(&state.storage, &account.user_id, "rate")
+            .await
+            .unwrap();
+        let app = build_router(state);
+        let params = json!({});
+        let (first, _, _) =
+            mcp_request(&app, Some(&secret), "tools/list", params.clone(), None).await;
+        assert_eq!(first, StatusCode::OK);
+        let (second, headers, _) =
+            mcp_request(&app, Some(&secret), "tools/list", params, None).await;
+        assert_eq!(second, StatusCode::TOO_MANY_REQUESTS);
+        assert!(headers.contains_key(header::RETRY_AFTER));
     }
 
     #[tokio::test]

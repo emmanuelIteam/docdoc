@@ -288,10 +288,7 @@ pub fn board_tasks(space: &Space) -> [Vec<BoardTask>; 2] {
 }
 
 fn reorder_board_bucket(entries: Vec<BoardTask>, recorded: &[String]) -> Vec<BoardTask> {
-    let natural: Vec<String> = entries
-        .iter()
-        .map(|entry| entry.node.id.clone())
-        .collect();
+    let natural: Vec<String> = entries.iter().map(|entry| entry.node.id.clone()).collect();
     let ordered = ordered_ids(recorded, &natural);
     let mut by_id: HashMap<String, BoardTask> = entries
         .into_iter()

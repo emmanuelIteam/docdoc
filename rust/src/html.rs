@@ -7,8 +7,8 @@
 use crate::accounts::Account;
 use crate::config::DEFAULT_THEME_COLORS;
 use crate::model::{
-    ensure_display_order, hidden_node_ids, index_outline, rubrique_label, status_icon, status_label,
-    Domain, DomainSummary, IndexEntry, Theme,
+    ensure_display_order, hidden_node_ids, index_outline, rubrique_label, status_icon,
+    status_label, Domain, DomainSummary, IndexEntry, Theme,
 };
 use crate::space::{board_tasks, Space, GTD_RUBRIQUES};
 
@@ -1082,7 +1082,8 @@ fn render_mcp_section(mcp: &McpAdmin<'_>) -> String {
         None => String::new(),
     };
     let rows = if mcp.tokens.is_empty() {
-        "<p class=\"admin-empty\">Aucun jeton — créez-en un ci-dessus pour connecter un agent.</p>".to_string()
+        "<p class=\"admin-empty\">Aucun jeton — créez-en un ci-dessus pour connecter un agent.</p>"
+            .to_string()
     } else {
         let body = mcp
             .tokens

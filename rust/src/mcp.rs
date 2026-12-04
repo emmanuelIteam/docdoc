@@ -243,7 +243,10 @@ fn resolve_project<'a>(domain: &'a Domain, query: &str) -> Result<&'a Node, Tool
         1 => Ok(matches[0]),
         0 => Err(ToolFailure::new(
             "project_not_found",
-            format!("Aucun projet « {query} » dans le domaine « {} ».", domain.name),
+            format!(
+                "Aucun projet « {query} » dans le domaine « {} ».",
+                domain.name
+            ),
         )),
         _ => {
             let candidates: Vec<Value> = matches
@@ -457,10 +460,7 @@ pub fn search_tasks(space: &Space, args: &SearchTasksArgs) -> Outcome {
         let Some(domain) = space.domains.get(&summary.id) else {
             continue;
         };
-        if domain_filter
-            .as_deref()
-            .is_some_and(|id| domain.id != id)
-        {
+        if domain_filter.as_deref().is_some_and(|id| domain.id != id) {
             continue;
         }
         let order = ensure_display_order(&domain.projects, &domain.display_order);
@@ -596,14 +596,13 @@ async fn publish_domain(
     Ok(())
 }
 
-pub async fn create_task(
-    state: &AppState,
-    space: &mut Space,
-    args: &CreateTaskArgs,
-) -> Outcome {
+pub async fn create_task(state: &AppState, space: &mut Space, args: &CreateTaskArgs) -> Outcome {
     let title = args.title.trim();
     if title.is_empty() {
-        return Err(ToolFailure::new("invalid_title", "Le titre ne peut pas être vide."));
+        return Err(ToolFailure::new(
+            "invalid_title",
+            "Le titre ne peut pas être vide.",
+        ));
     }
     if title.chars().count() > MAX_TITLE_CHARS {
         return Err(ToolFailure::new(
@@ -635,7 +634,11 @@ pub async fn create_task(
     let node = Node::new(title.to_string());
     let node_id = node.id.clone();
     if let Some(parent) = parent_id.as_deref() {
-        let Some(project) = domain.projects.iter_mut().find(|node| node.id == project_id) else {
+        let Some(project) = domain
+            .projects
+            .iter_mut()
+            .find(|node| node.id == project_id)
+        else {
             return Err(ToolFailure::new("project_not_found", "Projet introuvable."));
         };
         let Some(path) = find_path(&project.children, parent) else {
@@ -649,7 +652,11 @@ pub async fn create_task(
             .children
             .push(node);
     } else {
-        let Some(project) = domain.projects.iter_mut().find(|node| node.id == project_id) else {
+        let Some(project) = domain
+            .projects
+            .iter_mut()
+            .find(|node| node.id == project_id)
+        else {
             return Err(ToolFailure::new("project_not_found", "Projet introuvable."));
         };
         project.children.push(node);
@@ -762,13 +769,7 @@ impl McpServer {
         parts.extensions.get::<McpAuth>().cloned()
     }
 
-    fn log(
-        tool: &str,
-        auth: &McpAuth,
-        outcome: &str,
-        code: Option<&str>,
-        started: Instant,
-    ) {
+    fn log(tool: &str, auth: &McpAuth, outcome: &str, code: Option<&str>, started: Instant) {
         info!(
             mcp.tool = tool,
             mcp.token_id = %auth.token_id,
@@ -846,7 +847,13 @@ impl McpServer {
         let result = list_active_tasks(&space, &args);
         match &result {
             Ok(_) => Self::log("list_active_tasks", &auth, "ok", None, started),
-            Err(failure) => Self::log("list_active_tasks", &auth, "error", Some(failure.code), started),
+            Err(failure) => Self::log(
+                "list_active_tasks",
+                &auth,
+                "error",
+                Some(failure.code),
+                started,
+            ),
         }
         match result {
             Ok(value) => ok(value),
@@ -922,9 +929,13 @@ impl McpServer {
         let result = update_task_status(&self.state, &mut space, &args).await;
         match &result {
             Ok(_) => Self::log("update_task_status", &auth, "ok", None, started),
-            Err(failure) => {
-                Self::log("update_task_status", &auth, "error", Some(failure.code), started)
-            }
+            Err(failure) => Self::log(
+                "update_task_status",
+                &auth,
+                "error",
+                Some(failure.code),
+                started,
+            ),
         }
         match result {
             Ok(value) => ok(value),
@@ -1200,8 +1211,108 @@ mod tests {
             email: "e".to_string(),
         });
         assert_eq!(
-            parts.extensions.get::<McpAuth>().map(|auth| auth.user_id.as_str()),
+            parts
+                .extensions
+                .get::<McpAuth>()
+                .map(|auth| auth.user_id.as_str()),
             Some("u")
         );
+    }
+
+    #[test]
+    fn ambiguous_domains_and_projects_are_refused() {
+        let mut space = test_space();
+        let mut second = space.domains.get("d1").unwrap().clone();
+        second.id = "d2".to_string();
+        second.slug = "maison-2".to_string();
+        space.domain_list.push(crate::model::DomainSummary {
+            id: "d2".to_string(),
+            name: "Maison".to_string(),
+            slug: "maison-2".to_string(),
+            order: 1.0,
+            labels: Vec::new(),
+        });
+        space.domains.insert("d2".to_string(), second);
+        let failure = resolve_domain(&space, "Maison").unwrap_err();
+        assert_eq!(failure.code, "ambiguous_domain");
+        assert_eq!(failure.candidates.unwrap().as_array().unwrap().len(), 2);
+
+        let domain = space.domains.get("d1").unwrap();
+        let mut duplicated = domain.clone();
+        let mut third = duplicated.projects[0].clone();
+        third.id = "p3".to_string();
+        duplicated.projects.push(third);
+        let failure = resolve_project(&duplicated, "Cuisine").unwrap_err();
+        assert_eq!(failure.code, "ambiguous_project");
+    }
+
+    #[tokio::test]
+    async fn subtree_status_updates_each_descendant() {
+        let state = test_state();
+        let mut space = test_space();
+        {
+            let domain = space.domains.get_mut("d1").unwrap();
+            domain.projects[0].children[0].children.push(node(
+                "t1a",
+                "Démonter la porte",
+                "todo",
+                vec![],
+            ));
+        }
+        let result = update_task_status(
+            &state,
+            &mut space,
+            &UpdateTaskStatusArgs {
+                task_id: "t1".to_string(),
+                status: "done".to_string(),
+                scope: Some("subtree".to_string()),
+                domain: Some("maison".to_string()),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(result["updated_count"], 2);
+        let domain = space.domains.get("d1").unwrap();
+        assert_eq!(domain.projects[0].children[0].status, "done");
+        assert_eq!(domain.projects[0].children[0].children[0].status, "done");
+        assert!(update_task_status(
+            &state,
+            &mut space,
+            &UpdateTaskStatusArgs {
+                task_id: "t1".to_string(),
+                status: "someday".to_string(),
+                scope: None,
+                domain: None,
+            },
+        )
+        .await
+        .is_err());
+    }
+
+    #[test]
+    fn tree_truncation_is_reported() {
+        let space = test_space();
+        let tree = get_task_tree(
+            &space,
+            &GetTaskTreeArgs {
+                domain: "maison".to_string(),
+                project: None,
+                root_task_id: None,
+                depth: Some(10),
+                max_nodes: Some(1),
+            },
+        )
+        .unwrap();
+        assert_eq!(tree["node_count"], 1);
+        assert_eq!(tree["truncated"], true);
+    }
+
+    #[test]
+    fn tool_router_exposes_exactly_seven_tools() {
+        let tools = McpServer::tool_router().list_all();
+        let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
+        assert_eq!(tools.len(), 7, "outils : {names:?}");
+        assert!(names.contains(&"list_active_tasks"));
+        assert!(!names.iter().any(|name| name.contains("delete")));
     }
 }

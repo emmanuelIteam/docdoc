@@ -104,10 +104,7 @@ fn now_iso() -> String {
 /* ------------------------------------------------------------------ */
 
 pub async fn load_tokens(storage: &Storage, user_id: &str) -> Vec<McpTokenRecord> {
-    let Some(value) = storage
-        .read_json(&storage::mcp_tokens_key(user_id))
-        .await
-    else {
+    let Some(value) = storage.read_json(&storage::mcp_tokens_key(user_id)).await else {
         return Vec::new();
     };
     serde_json::from_value::<McpTokenFile>(value)
@@ -182,11 +179,7 @@ pub async fn create_token(
     Ok((record, secret))
 }
 
-pub async fn revoke_token(
-    storage: &Storage,
-    user_id: &str,
-    token_id: &str,
-) -> Result<(), String> {
+pub async fn revoke_token(storage: &Storage, user_id: &str, token_id: &str) -> Result<(), String> {
     let mut tokens = load_tokens(storage, user_id).await;
     let Some(position) = tokens.iter().position(|token| token.id == token_id) else {
         return Err("Jeton introuvable.".to_string());
@@ -201,10 +194,7 @@ pub async fn revoke_token(
 
 /// Résout un secret vers son compte et son enregistrement. Ne révèle jamais
 /// lequel des cas (inconnu, révoqué, orphelin) a fait échouer la résolution.
-pub async fn resolve_token(
-    storage: &Storage,
-    secret: &str,
-) -> Option<(String, McpTokenRecord)> {
+pub async fn resolve_token(storage: &Storage, secret: &str) -> Option<(String, McpTokenRecord)> {
     if !is_valid_token_format(secret) {
         return None;
     }
@@ -214,7 +204,9 @@ pub async fn resolve_token(
         .await?;
     let index: TokenIndex = serde_json::from_value(value).ok()?;
     let tokens = load_tokens(storage, &index.user_id).await;
-    let record = tokens.into_iter().find(|token| token.id == index.token_id)?;
+    let record = tokens
+        .into_iter()
+        .find(|token| token.id == index.token_id)?;
     if record.hash != hash {
         return None;
     }
@@ -255,7 +247,7 @@ pub async fn touch_last_used(storage: &Storage, user_id: &str, token_id: &str) {
 /* ------------------------------------------------------------------ */
 
 pub struct McpLimiter {
-    limit: usize,
+    limit: AtomicU64,
     windows: Mutex<HashMap<String, VecDeque<Instant>>>,
     rejected: AtomicU64,
 }
@@ -263,18 +255,29 @@ pub struct McpLimiter {
 impl McpLimiter {
     pub fn new(limit_per_minute: usize) -> McpLimiter {
         McpLimiter {
-            limit: limit_per_minute,
+            limit: AtomicU64::new(limit_per_minute as u64),
             windows: Mutex::new(HashMap::new()),
             rejected: AtomicU64::new(0),
         }
     }
 
+    #[cfg(test)]
+    pub fn set_limit(&self, limit_per_minute: usize) {
+        self.limit.store(limit_per_minute as u64, Ordering::Relaxed);
+        self.windows
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+    }
+
     /// Vérifie la fenêtre du jeton. En cas de dépassement, renvoie le nombre de
     /// secondes à attendre avant de réessayer.
     pub fn check(&self, token_id: &str) -> Result<(), u64> {
-        if self.limit == 0 {
+        let limit = self.limit.load(Ordering::Relaxed);
+        if limit == 0 {
             return Ok(());
         }
+        let limit = limit as usize;
         let now = Instant::now();
         let mut windows = self
             .windows
@@ -288,7 +291,7 @@ impl McpLimiter {
                 break;
             }
         }
-        if window.len() >= self.limit {
+        if window.len() >= limit {
             self.rejected.fetch_add(1, Ordering::Relaxed);
             let wait = RATE_WINDOW
                 .saturating_sub(now.duration_since(*window.front().expect("non vide")))
@@ -344,7 +347,10 @@ fn bearer_token(headers: &axum::http::HeaderMap) -> Option<String> {
 }
 
 fn origin_allowed(state: &AppState, headers: &axum::http::HeaderMap) -> bool {
-    let Some(origin) = headers.get(header::ORIGIN).and_then(|value| value.to_str().ok()) else {
+    let Some(origin) = headers
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok())
+    else {
         return true;
     };
     state.config.mcp_allowed_origins.is_empty()
@@ -430,11 +436,10 @@ mod tests {
     fn last_used_is_touched_at_most_hourly() {
         let now = Utc::now();
         assert!(should_touch_last_used(None, now));
-        let recent = (now - chrono::Duration::minutes(10))
-            .to_rfc3339_opts(SecondsFormat::Secs, true);
+        let recent =
+            (now - chrono::Duration::minutes(10)).to_rfc3339_opts(SecondsFormat::Secs, true);
         assert!(!should_touch_last_used(Some(&recent), now));
-        let old = (now - chrono::Duration::minutes(61))
-            .to_rfc3339_opts(SecondsFormat::Secs, true);
+        let old = (now - chrono::Duration::minutes(61)).to_rfc3339_opts(SecondsFormat::Secs, true);
         assert!(should_touch_last_used(Some(&old), now));
         assert!(should_touch_last_used(Some("pas une date"), now));
     }
@@ -466,7 +471,9 @@ mod tests {
         let (user_id, resolved) = resolve_token(&storage, &secret).await.unwrap();
         assert_eq!(user_id, "user-a");
         assert_eq!(resolved.id, record.id);
-        assert!(resolve_token(&storage, "docdoc_mcp_inconnu").await.is_none());
+        assert!(resolve_token(&storage, "docdoc_mcp_inconnu")
+            .await
+            .is_none());
         revoke_token(&storage, "user-a", &record.id).await.unwrap();
         assert!(resolve_token(&storage, &secret).await.is_none());
         assert!(storage

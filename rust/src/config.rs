@@ -321,9 +321,11 @@ fn env_bool(name: &str) -> bool {
 fn parse_mcp_enabled(raw: Option<&str>) -> bool {
     match raw.map(str::trim) {
         None | Some("") => true,
-        Some(value) => !(value.eq_ignore_ascii_case("false")
-            || value.eq_ignore_ascii_case("no")
-            || value == "0"),
+        Some(value) => {
+            !(value.eq_ignore_ascii_case("false")
+                || value.eq_ignore_ascii_case("no")
+                || value == "0")
+        }
     }
 }
 
@@ -355,7 +357,10 @@ fn default_mcp_hosts(rp_id: Option<&str>, rp_origin: Option<&str>) -> Vec<String
         "::1".to_string(),
     ];
     if let Some(origin) = rp_origin {
-        if let Some(authority) = origin.split("://").nth(1).and_then(|rest| rest.split('/').next())
+        if let Some(authority) = origin
+            .split("://")
+            .nth(1)
+            .and_then(|rest| rest.split('/').next())
         {
             if !authority.is_empty() {
                 hosts.push(authority.to_string());

@@ -177,10 +177,7 @@ impl Storage {
 
     pub async fn write_json(&self, key: &str, data: &Value) -> Result<(), String> {
         #[cfg(test)]
-        if self
-            .fail_writes
-            .load(std::sync::atomic::Ordering::SeqCst)
-        {
+        if self.fail_writes.load(std::sync::atomic::Ordering::SeqCst) {
             return Err("échec d'écriture simulé".to_string());
         }
         let body = serde_json::to_vec_pretty(data).map_err(|err| err.to_string())?;
@@ -652,6 +649,11 @@ mod tests {
         assert_eq!(archive_key("u1", "d1"), "users/u1/archive/d1.json");
         assert_eq!(themes_key("u1"), "users/u1/themes.json");
         assert_eq!(account_key("u1"), "users/u1/account.json");
+        assert_eq!(mcp_tokens_key("u1"), "users/u1/mcp-tokens.json");
+        assert_eq!(
+            mcp_token_index_key("abc123"),
+            "users/by-mcp-token/abc123.json"
+        );
     }
 
     #[test]
