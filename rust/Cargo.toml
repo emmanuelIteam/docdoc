@@ -2,7 +2,7 @@
 name = "docdoc"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.88"
 description = "Outliner de gestion de projets personnels — portage Rust du serveur docdoc"
 license = "UNLICENSED"
 
@@ -20,6 +20,7 @@ p256 = { version = "0.13", features = ["ecdsa"] }
 quick-xml = "0.38"
 rand = "0.8"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rmcp = { version = "3.12", features = ["server", "macros", "schemars", "transport-streamable-http-server"] }
 rsa = { version = "0.9", features = ["sha2"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -35,6 +36,7 @@ urlencoding = "2"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+rmcp = { version = "3.12", features = ["client", "transport-streamable-http-client-reqwest"] }
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
 

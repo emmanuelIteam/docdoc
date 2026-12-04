@@ -16,6 +16,8 @@ pub mod app;
 pub mod config;
 pub mod html;
 pub mod mailer;
+pub mod mcp;
+pub mod mcp_auth;
 pub mod migration;
 pub mod model;
 pub mod otp;

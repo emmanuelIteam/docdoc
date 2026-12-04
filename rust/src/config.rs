@@ -72,6 +72,14 @@ pub struct Config {
     pub data_dir: PathBuf,
     pub rp_id: Option<String>,
     pub rp_origin: Option<String>,
+    /// Endpoint MCP : désactivable sans redéploiement (`MCP_ENABLED=false`).
+    pub mcp_enabled: bool,
+    /// Limite de requêtes MCP par jeton et par minute ; `0` = illimité.
+    pub mcp_rate_limit_per_minute: usize,
+    /// Origines navigateur acceptées par l'endpoint MCP.
+    pub mcp_allowed_origins: Vec<String>,
+    /// Hôtes acceptés par la validation `Host` de l'endpoint MCP.
+    pub mcp_allowed_hosts: Vec<String>,
 }
 
 impl Config {
@@ -189,6 +197,20 @@ impl Config {
             _ => None,
         };
 
+        let mcp_enabled = parse_mcp_enabled(std::env::var("MCP_ENABLED").ok().as_deref());
+        let mcp_rate_limit_per_minute =
+            parse_mcp_rate_limit(std::env::var("MCP_RATE_LIMIT_PER_MINUTE").ok().as_deref());
+        let mut mcp_allowed_origins = split_csv(&env_str("MCP_ALLOWED_ORIGINS"));
+        if mcp_allowed_origins.is_empty() {
+            if let Some(origin) = rp_origin.clone() {
+                mcp_allowed_origins.push(origin);
+            }
+        }
+        let mut mcp_allowed_hosts = split_csv(&env_str("MCP_ALLOWED_HOSTS"));
+        if mcp_allowed_hosts.is_empty() {
+            mcp_allowed_hosts = default_mcp_hosts(rp_id.as_deref(), rp_origin.as_deref());
+        }
+
         Ok(Config {
             port: env_u16("PORT", 3000),
             bind_host: {
@@ -210,6 +232,10 @@ impl Config {
             data_dir,
             rp_id,
             rp_origin,
+            mcp_enabled,
+            mcp_rate_limit_per_minute,
+            mcp_allowed_origins,
+            mcp_allowed_hosts,
         })
     }
 
@@ -287,6 +313,64 @@ fn env_bool(name: &str) -> bool {
     std::env::var(name)
         .map(|value| value.trim().eq_ignore_ascii_case("true"))
         .unwrap_or(false)
+}
+
+/// MCP est actif par défaut ; seules les valeurs explicitement négatives le
+/// coupent, pour qu'une variable absente n'éteigne pas l'endpoint après une
+/// mise à jour.
+fn parse_mcp_enabled(raw: Option<&str>) -> bool {
+    match raw.map(str::trim) {
+        None | Some("") => true,
+        Some(value) => !(value.eq_ignore_ascii_case("false")
+            || value.eq_ignore_ascii_case("no")
+            || value == "0"),
+    }
+}
+
+/// Limite par défaut : 120 requêtes/minute par jeton. `0` est une valeur
+/// explicite (illimité), contrairement aux autres variables numériques.
+fn parse_mcp_rate_limit(raw: Option<&str>) -> usize {
+    raw.map(str::trim)
+        .filter(|value| !value.is_empty())
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(120)
+}
+
+fn split_csv(value: &str) -> Vec<String> {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Hôtes acceptés par défaut : l'origine et le RP ID configurés, plus le
+/// loopback pour le développement local. `rmcp` n'accepte que le loopback par
+/// défaut, ce qui couperait la production.
+fn default_mcp_hosts(rp_id: Option<&str>, rp_origin: Option<&str>) -> Vec<String> {
+    let mut hosts = vec![
+        "localhost".to_string(),
+        "127.0.0.1".to_string(),
+        "::1".to_string(),
+    ];
+    if let Some(origin) = rp_origin {
+        if let Some(authority) = origin.split("://").nth(1).and_then(|rest| rest.split('/').next())
+        {
+            if !authority.is_empty() {
+                hosts.push(authority.to_string());
+                if let Some(host_only) = authority.split(':').next() {
+                    hosts.push(host_only.to_string());
+                }
+            }
+        }
+    }
+    if let Some(id) = rp_id {
+        hosts.push(id.to_string());
+    }
+    hosts.sort();
+    hosts.dedup();
+    hosts
 }
 
 /// Chemin du fichier `.env` : `DOCDOC_ENV_FILE` s'il est défini (même vide),
@@ -390,5 +474,29 @@ mod tests {
         assert!(!parsed.contains_key("1A"));
         assert!(!parsed.contains_key("B-C"));
         assert_eq!(parsed.get("_OK").unwrap(), "z");
+    }
+
+    #[test]
+    fn mcp_defaults_and_overrides() {
+        assert!(parse_mcp_enabled(None));
+        assert!(parse_mcp_enabled(Some("")));
+        assert!(parse_mcp_enabled(Some("true")));
+        assert!(!parse_mcp_enabled(Some("false")));
+        assert!(!parse_mcp_enabled(Some("0")));
+        assert_eq!(parse_mcp_rate_limit(None), 120);
+        assert_eq!(parse_mcp_rate_limit(Some("")), 120);
+        assert_eq!(parse_mcp_rate_limit(Some("42")), 42);
+        assert_eq!(parse_mcp_rate_limit(Some("0")), 0);
+        assert_eq!(parse_mcp_rate_limit(Some("nope")), 120);
+    }
+
+    #[test]
+    fn mcp_hosts_cover_origin_and_loopback() {
+        let hosts = default_mcp_hosts(Some("docdoc.re"), Some("https://docdoc.re:8443"));
+        assert!(hosts.contains(&"docdoc.re".to_string()));
+        assert!(hosts.contains(&"docdoc.re:8443".to_string()));
+        assert!(hosts.contains(&"localhost".to_string()));
+        assert!(default_mcp_hosts(None, None).contains(&"127.0.0.1".to_string()));
+        assert_eq!(split_csv(" a, ,b "), vec!["a".to_string(), "b".to_string()]);
     }
 }

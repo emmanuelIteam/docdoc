@@ -60,9 +60,25 @@ pub fn account_key(user_id: &str) -> String {
     user_key(user_id, "account.json")
 }
 
+/// Les jetons d'accès MCP d'un compte, dans leur propre objet.
+pub fn mcp_tokens_key(user_id: &str) -> String {
+    user_key(user_id, "mcp-tokens.json")
+}
+
+/// Index global de résolution d'un jeton, keyé par l'empreinte SHA-256 du
+/// secret : il ne contient jamais le jeton en clair.
+pub fn mcp_token_index_key(hash: &str) -> String {
+    format!("users/by-mcp-token/{hash}.json")
+}
+
 pub struct Storage {
     backend: Backend,
     describe: String,
+    /// Test-only fault injection: makes every `write_json` fail so the MCP
+    /// copy-on-write path can prove that a failed write never publishes a
+    /// half-applied mutation in memory.
+    #[cfg(test)]
+    fail_writes: std::sync::atomic::AtomicBool,
 }
 
 enum Backend {
@@ -77,6 +93,8 @@ impl Storage {
         Storage {
             backend: Backend::Memory(Mutex::new(HashMap::new())),
             describe: "mémoire du processus (aucune persistance)".to_string(),
+            #[cfg(test)]
+            fail_writes: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -89,17 +107,23 @@ impl Storage {
             return Storage {
                 backend: Backend::S3(S3Client::new(s3)),
                 describe,
+                #[cfg(test)]
+                fail_writes: std::sync::atomic::AtomicBool::new(false),
             };
         }
         if let Some(dir) = &config.storage_dir {
             return Storage {
                 backend: Backend::Fs(dir.clone()),
                 describe: format!("répertoire local « {} »", dir.display()),
+                #[cfg(test)]
+                fail_writes: std::sync::atomic::AtomicBool::new(false),
             };
         }
         Storage {
             backend: Backend::Memory(Mutex::new(HashMap::new())),
             describe: "mémoire du processus (aucune persistance)".to_string(),
+            #[cfg(test)]
+            fail_writes: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -109,6 +133,13 @@ impl Storage {
 
     pub fn describe(&self) -> &str {
         &self.describe
+    }
+
+    /// Active ou coupe l'échec simulé des écritures (tests uniquement).
+    #[cfg(test)]
+    pub fn set_fail_writes(&self, fail: bool) {
+        self.fail_writes
+            .store(fail, std::sync::atomic::Ordering::SeqCst);
     }
 
     pub async fn ensure_ready(&self) -> Result<(), String> {
@@ -145,6 +176,13 @@ impl Storage {
     }
 
     pub async fn write_json(&self, key: &str, data: &Value) -> Result<(), String> {
+        #[cfg(test)]
+        if self
+            .fail_writes
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err("échec d'écriture simulé".to_string());
+        }
         let body = serde_json::to_vec_pretty(data).map_err(|err| err.to_string())?;
         match &self.backend {
             Backend::Memory(store) => {
@@ -655,6 +693,10 @@ mod tests {
             data_dir: ".".into(),
             rp_id: None,
             rp_origin: None,
+            mcp_enabled: true,
+            mcp_rate_limit_per_minute: 0,
+            mcp_allowed_origins: Vec::new(),
+            mcp_allowed_hosts: Vec::new(),
         };
         let storage = Storage::from_config(&config);
         let value = serde_json::json!({"hello": "world"});
