@@ -2889,6 +2889,8 @@ mod http_tests {
             "list_domains",
             "list_projects",
             "list_active_tasks",
+            "create_domain",
+            "create_project",
             "create_task",
             "search_tasks",
             "update_task_status",
@@ -2896,6 +2898,11 @@ mod http_tests {
         ] {
             assert!(body.contains(tool), "outil absent : {tool}\n{body}");
         }
+        assert_eq!(
+            body.matches("\"inputSchema\"").count(),
+            9,
+            "outils inattendus : {body}"
+        );
         assert!(!body.contains("delete"));
 
         let (status, _, body) = mcp_request(

@@ -1,6 +1,6 @@
 # Serveur MCP
 
-docdoc expose un serveur MCP (Model Context Protocol) qui permet à un agent IA de lire et de manipuler les tâches d'un compte : créer une tâche, en retrouver une par mots-clés, changer son état, lister les tâches actives du tableau GTD et explorer l'arborescence.
+docdoc expose un serveur MCP (Model Context Protocol) qui permet à un agent IA de lire et de manipuler un compte : créer un domaine, créer un projet, créer une tâche, en retrouver une par mots-clés, changer son état, lister les tâches actives du tableau GTD et explorer l'arborescence.
 
 Le serveur est servi par l'implémentation Rust de production (`rust/`), dans le même processus que l'application : les écritures de l'agent et celles de l'interface partagent le même cache et sont sérialisées.
 
@@ -89,6 +89,26 @@ Aucun argument. Renvoie les domaines du compte, dans l'ordre d'affichage.
   ], "count": 1 }
 ```
 
+### `create_domain`
+
+`{ "name": "Cuisine" }` — crée un domaine vide, avec un identifiant neuf, un slug unique et l'ordre suivant. Un nom déjà porté par un domaine du compte (à la casse et aux accents près) est refusé : `duplicate_domain`. Le domaine créé n'a aucun projet ; `create_project` en ajoute un, et l'interface ajoute sa ligne « Nouveau projet » si le domaine est ouvert avant.
+
+```json
+{ "domain": { "id": "…", "name": "Cuisine", "slug": "cuisine", "order": 2, "project_count": 0 } }
+```
+
+### `create_project`
+
+`{ "domain": "cuisine", "title": "Plan d'assemblage" }` — crée un projet de premier niveau au statut `todo`, à la fin des projets du domaine. Un titre déjà porté par un projet du domaine est refusé : `duplicate_project`.
+
+```json
+{ "project": { "id": "…", "title": "Plan d'assemblage", "status": "todo",
+  "domain": { "id": "…", "name": "Cuisine", "slug": "cuisine" },
+  "path": [{ "id": "…", "title": "Plan d'assemblage" }], "depth": 0 } }
+```
+
+Cycle complet pour ouvrir un espace de travail : `create_domain` → `create_project` → `create_task` avec le titre du projet créé.
+
 ### `create_task`
 
 `{ "domain": "maison", "project": "Cuisine", "title": "Purger le radiateur" }` — `parent_task_id` est facultatif pour créer une sous-tâche. La tâche est créée au statut `todo`, en fin d'enfants, et persiste immédiatement.
@@ -100,7 +120,7 @@ Aucun argument. Renvoie les domaines du compte, dans l'ordre d'affichage.
   "path": [{ "id": "…", "title": "Cuisine" }], "depth": 1 } }
 ```
 
-Le projet doit exister : l'outil ne crée jamais de projet implicitement. Utiliser `list_projects` pour obtenir son identifiant ou son titre exact.
+Le projet doit exister : `create_task` ne crée jamais de projet ni de domaine implicitement. Utiliser `list_projects` pour obtenir son identifiant ou son titre exact, ou `create_project` pour l'ouvrir.
 
 ### `search_tasks`
 
@@ -150,10 +170,13 @@ Un échec d'outil est un résultat MCP marqué `isError: true`, avec un contenu 
 | --- | --- |
 | `invalid_argument` | Argument mal formé, portée inconnue, filtre de projet sans domaine. |
 | `invalid_title` | Titre vide ou de plus de 500 caractères. |
+| `invalid_name` | Nom de domaine vide ou de plus de 500 caractères. |
 | `invalid_keywords` | Mots-clés vides ou de plus de 200 caractères. |
 | `invalid_status` | Statut hors `todo`, `in_progress`, `waiting`, `done`. |
 | `invalid_rubrique` | Rubrique hors `in_progress` ou `waiting`. |
 | `domain_not_found` | Aucun domaine de ce nom dans le compte. |
+| `duplicate_domain` | Un domaine du compte porte déjà ce nom. |
+| `duplicate_project` | Un projet du domaine porte déjà ce titre. |
 | `ambiguous_domain` | Plusieurs domaines portent ce nom ; `candidates` les liste. |
 | `project_not_found` | Aucun projet de ce nom dans le domaine. |
 | `ambiguous_project` | Plusieurs projets portent ce titre ; `candidates` les liste. |
@@ -183,4 +206,4 @@ Créer un jeton depuis `http://localhost:3000/administration`, puis :
 MCP_URL=http://localhost:3000/mcp MCP_TOKEN=docdoc_mcp_… node scripts/mcp-smoke.mjs
 ```
 
-Le script (`scripts/mcp-smoke.mjs`, sans dépendance npm) initialise la session, liste les outils, puis exécute le cycle `list_domains` → `list_projects` → `create_task` → `search_tasks` → `list_active_tasks` → `update_task_status` → `get_task_tree`. Il crée une vraie tâche `[smoke]` dans le premier domaine et premier projet trouvés ; la supprimer ensuite depuis l'interface.
+Le script (`scripts/mcp-smoke.mjs`, sans dépendance npm) initialise la session, vérifie la présence des neuf outils, puis exécute le cycle `list_domains` → `list_projects` → `create_task` → `search_tasks` → `list_active_tasks` → `update_task_status` → `get_task_tree`. Il crée une vraie tâche `[smoke]` dans le premier domaine et premier projet trouvés ; la supprimer ensuite depuis l'interface.

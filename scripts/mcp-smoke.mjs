@@ -83,8 +83,23 @@ async function main() {
 
   const tools = await rpc('tools/list', {});
   const names = (tools.tools || []).map((tool) => tool.name);
-  if (names.length !== 7) {
-    throw new Error(`sept outils attendus, reçus : ${names.join(', ')}`);
+  const expected = [
+    'list_domains',
+    'list_projects',
+    'list_active_tasks',
+    'create_domain',
+    'create_project',
+    'create_task',
+    'search_tasks',
+    'update_task_status',
+    'get_task_tree',
+  ];
+  const missing = expected.filter((name) => !names.includes(name));
+  if (missing.length) {
+    throw new Error(`outils absents : ${missing.join(', ')}`);
+  }
+  if (names.length !== expected.length) {
+    throw new Error(`neuf outils attendus, reçus : ${names.join(', ')}`);
   }
   log('tools/list', names.join(', '));
 
