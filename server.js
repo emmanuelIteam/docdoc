@@ -876,13 +876,17 @@ function ensureDisplayOrder(projects) {
   return canonicalOrder(projects);
 }
 
-function createNode(domain, parentId) {
+// Create a node. With a parent, `first` inserts the new child at the head of the
+// parent's sub-tasks instead of appending it; the option has no effect without a
+// parent, where a head insertion is `createProjectAtHead`.
+function createNode(domain, parentId, { first = false } = {}) {
   const { projects } = domain;
   const node = { id: genId(), title: defaultTitle(parentId), status: 'todo', collapsed: false, children: [] };
   if (parentId) {
     const found = findNode(projects, parentId);
     if (!found) return null;
-    found.node.children.push(node);
+    if (first) found.node.children.unshift(node);
+    else found.node.children.push(node);
   } else {
     projects.push(node);
   }
@@ -1940,7 +1944,7 @@ function renderGuidePage(space) {
 
     <section class="guide-section">
       <h2>Ajouter une sous-tâche</h2>
-      <p>L'action + du menu ajoute une sous-tâche sous la ligne et ouvre son titre pour la nommer.</p>
+      <p>L'action + du menu ajoute une sous-tâche sous la ligne et ouvre son titre pour la nommer. Quand la ligne est sélectionnée avec ses sous-tâches, la nouvelle tâche rejoint la fin de leur liste ; quand seule la ligne est sélectionnée, elle est insérée juste sous elle, en tête de ses sous-tâches.</p>
     </section>
 
     <section class="guide-section">
@@ -2220,18 +2224,20 @@ function domainFromReq(req, res) {
 
 // Create a node. With a parent (the "+" action), the parent is expanded so the
 // new child is visible, and the new node's id is echoed in the X-New-Node-Id
-// header so the client can open its title for naming.
+// header so the client can open its title for naming. `position: "head"` puts
+// the new node at the head of the target list: a project before every other
+// line when there is no parent, and the parent's first sub-task when there is
+// one. Any other request keeps appending: the child under its parent, the
+// project at the end of the list.
 app.post('/domaine/:slug/api/nodes', (req, res) => {
   const domain = domainFromReq(req, res);
   if (!domain) return;
   const parentId = req.body.parentId || null;
-  // `parentId` wins: a child is always appended under its parent. Without a
-  // parent, `position: "head"` inserts the project at the head of the outline;
-  // any other request keeps appending the project to the end of the list.
+  const position = req.body.position || null;
   const node =
-    !parentId && req.body.position === 'head'
+    !parentId && position === 'head'
       ? createProjectAtHead(domain)
-      : createNode(domain, parentId);
+      : createNode(domain, parentId, { first: Boolean(parentId) && position === 'head' });
   if (!node) return res.status(404).send('Parent introuvable');
   if (parentId) {
     const parent = findNode(domain.projects, parentId);

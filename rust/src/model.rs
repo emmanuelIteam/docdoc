@@ -390,9 +390,25 @@ fn default_title(parent_id: Option<&str>) -> String {
 }
 
 pub fn create_node(domain: &mut Domain, parent_id: Option<&str>) -> Option<Node> {
+    create_node_at(domain, parent_id, false)
+}
+
+// Insert a node as a child of `parent_id`, or as a project when it is `None`.
+// With a parent and `first`, the node becomes the parent's first sub-task —
+// displayed right under it — instead of its last one; without a parent, `first`
+// has no effect and the project is still appended (the head insertion for a
+// project is `create_project_at_head`).
+pub fn create_node_at(domain: &mut Domain, parent_id: Option<&str>, first: bool) -> Option<Node> {
     let node = Node::new(default_title(parent_id));
     match parent_id {
-        Some(parent_id) => find_children_mut(&mut domain.projects, parent_id)?.push(node.clone()),
+        Some(parent_id) => {
+            let children = find_children_mut(&mut domain.projects, parent_id)?;
+            if first {
+                children.insert(0, node.clone());
+            } else {
+                children.push(node.clone());
+            }
+        }
         None => domain.projects.push(node.clone()),
     }
     refresh_display_order(domain);
@@ -975,6 +991,29 @@ mod tests {
         ];
         assert_eq!(data.display_order, expected);
         assert_hierarchy_is_unambiguous(&data.projects);
+    }
+
+    #[test]
+    fn create_at_head_inserts_the_first_child() {
+        let mut data = domain();
+        let created = create_node_at(&mut data, Some("a"), true).unwrap();
+        let a = find_node(&data.projects, "a").unwrap();
+        assert_eq!(a.children[0].id, created.id, "première sous-tâche de a");
+        // The persisted order is the prefix traversal: the new child comes right
+        // after its parent, before the sub-lines that already existed.
+        assert_eq!(data.display_order[0], "a");
+        assert_eq!(data.display_order[1], created.id);
+        assert_eq!(data.display_order[2], "a1");
+        assert_hierarchy_is_unambiguous(&data.projects);
+
+        // Without `first`, the node still appends after the existing sub-lines.
+        let appended = create_node_at(&mut data, Some("a"), false).unwrap();
+        let a = find_node(&data.projects, "a").unwrap();
+        assert_eq!(a.children.last().unwrap().id, appended.id);
+
+        // Without a parent, `first` has no effect: the project goes to the end.
+        let project = create_node_at(&mut data, None, true).unwrap();
+        assert_eq!(data.projects.last().unwrap().id, project.id);
     }
 
     #[test]

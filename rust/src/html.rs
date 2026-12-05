@@ -1322,7 +1322,7 @@ pub fn render_guide_page(space: &Space, app_version: &str) -> String {
 
     <section class=\"guide-section\">
       <h2>Ajouter une sous-tâche</h2>
-      <p>L'action + du menu ajoute une sous-tâche sous la ligne et ouvre son titre pour la nommer.</p>
+      <p>L'action + du menu ajoute une sous-tâche sous la ligne et ouvre son titre pour la nommer. Quand la ligne est sélectionnée avec ses sous-tâches, la nouvelle tâche rejoint la fin de leur liste ; quand seule la ligne est sélectionnée, elle est insérée juste sous elle, en tête de ses sous-tâches.</p>
     </section>
 
     <section class=\"guide-section\">
