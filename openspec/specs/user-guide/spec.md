@@ -126,6 +126,18 @@ Le système SHALL documenter dans la page « Aide » les interactions prises en 
 - **WHEN** la page « Aide » est rendue
 - **THEN** elle indique que les thèmes et les domaines se gèrent depuis la page Administration et contient un lien vers `/administration`
 
+### Requirement: Document the click rhythm that separates collapse from selection
+
+Le système SHALL préciser dans la page « Aide » le rythme qui sépare les deux gestes de la puce : un double-clic rapide — moins d'une seconde entre les deux clics — replie ou déplie la ligne, tandis qu'un second clic survenant une seconde ou plus après le précédent ne plie pas et poursuit le cycle de sélection (tête seule, puis de nouveau la ligne et ses sous-lignes).
+
+#### Scenario: Le guide explique le double-clic rapide
+- **WHEN** la page « Aide » est rendue
+- **THEN** elle indique qu'un double-clic rapide sur le bouton de sélection, en moins d'une seconde, replie ou déplie la ligne et ses sous-lignes
+
+#### Scenario: Le guide explique le second clic lent
+- **WHEN** la page « Aide » est rendue
+- **THEN** elle indique qu'un second clic une seconde ou plus après le précédent ne plie pas, mais poursuit le cycle de sélection — la tête seule, puis de nouveau le groupe
+
 ### Requirement: Present the guide as readable sections
 
 Le système SHALL présenter la documentation de la page « Aide » en sections titrées — au moins la sélection et le menu, le repli, le déplacement, le renommage, l'ajout d'une sous-tâche, les liens de tâche, l'indentation, les étiquettes, le tableau GTD et ses rubriques, et l'administration — plutôt qu'en un paragraphe unique. Le contenu SHALL rester lisible sans JavaScript et SHALL ne rien tronquer.
