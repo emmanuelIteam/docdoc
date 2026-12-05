@@ -10,7 +10,7 @@
 
 - [x] 2.1 Dans `rust/src/model.rs`, ajouter `create_node_at(domain, parent_id, first: bool)` et faire déléguer `create_node` avec `first: false` pour ne pas modifier ses appelants. Test unitaire `create_at_head_inserts_the_first_child` ajouté (premier enfant avant les enfants existants, ordre persisté après le parent, ajout par défaut conservé, `first` sans effet sans parent), vérifié par compilation de la cible de test ; l'exécution est couverte par 2.3.
 - [x] 2.2 Dans `rust/src/app.rs`, `create_node_route` applique le même tableau que Node à partir de `boundary_params` (`position` lu en JSON ou en formulaire). Cas `create_child_route_honours_the_head_position` ajouté dans `mod http_tests` (`X-New-Node-Id`, fragment où la nouvelle ligne suit immédiatement son parent, ordre conservé après `GET`, ajout par défaut). Vérifié par compilation de la cible de test ; l'exécution est couverte par 2.3.
-- [ ] 2.3 Lancer `cd rust && cargo fmt --check` puis `cargo test --locked --all-targets` (toolchain locale du dépôt : `RUSTUP_HOME=.rustup`, `CARGO_HOME=.cargo`, `--offline` si nécessaire). `Cargo.lock` ne doit pas changer : aucune dépendance n'est ajoutée. **État : `cargo fmt --check` vert, `cargo test` bloqué par Smart App Control (`os error 4551`) qui refuse d'exécuter les binaires de test non signés produits localement ; la compilation de la cible de test aboutit. À relancer en CI (`.github/workflows/rust.yml`) ou sur une machine sans contrôle d'application.**
+- [x] 2.3 Lancer `cd rust && cargo fmt --check` puis `cargo test --locked --all-targets` (toolchain locale du dépôt : `RUSTUP_HOME=.rustup`, `CARGO_HOME=.cargo`, `--offline` si nécessaire). `Cargo.lock` ne doit pas changer : aucune dépendance n'est ajoutée. **Vérifié par la CI GitHub (workflow « Rust », run n° 23, commit `cba720b`) : `Format` et `Tests` verts sur `ubuntu-latest`, `Cargo.lock` inchangé. En local, `cargo fmt --check` est vert et `cargo test` reste bloqué par Smart App Control (`os error 4551`) sur les binaires de test non signés.**
 
 ## 3. Client et cache (`public/app.js`, `public/sw.js`)
 
@@ -28,7 +28,7 @@
 ## 5. Vérifications d'intégration
 
 - [x] 5.1 Lancer `npx @fission-ai/openspec validate place-new-task-by-selection --strict` et corriger tout écart entre les deltas et le comportement livré. `validate` est vert ; `--strict` ne remonte que l'avertissement préexistant de longueur sur l'exigence « Create a node », identique sur la spec actuelle de `main` et non corrigeable sans la scinder hors du périmètre de ce change.
-- [ ] 5.2 Relancer les suites complètes touchées (`npm test`, `npm run test:e2e`, `cd rust && cargo fmt --check && cargo test --locked --all-targets`) et vérifier que `git status` dans la copie principale ne montre que les artefacts de planification du change. **État : `node test/passkey-flow.js` (44/44), `cargo fmt --check` et la suite Playwright complète (143/143) sont verts ; seul `cargo test` est bloqué comme en 2.3 (Smart App Control).**
+- [x] 5.2 Relancer les suites complètes touchées (`npm test`, `npm run test:e2e`, `cd rust && cargo fmt --check && cargo test --locked --all-targets`) et vérifier que `git status` dans la copie principale ne montre que les artefacts de planification du change. **Vérifié : `node test/passkey-flow.js` 44/44, suite Playwright complète 143/143 (Edge en repli de Chrome absent), `cargo fmt --check` vert et `cargo test --locked --all-targets` vert en CI (run n° 23) ; le `git status` de la copie principale ne montre aucun fichier du change.**
 
 ## Workflow follow-up
 
