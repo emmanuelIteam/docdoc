@@ -18,6 +18,7 @@
 - [x] 3.2 Ajouter le test `11.9` « deux clics à 600 ms replient » : deux `page.mouse.click` sur le centre de la puce à 600 ms d'intervalle replient la ligne et masquent sa sous-ligne. C'est le garde-fou de l'élargissement du seuil (ce cas ne pliait pas avant). Vérifier avec `-g "11.9"`.
 - [x] 3.3 Ajouter le test `11.10` « un second clic lent ré-élargit la sélection sans plier » : clic (groupe), pause de 1200 ms, clic (tête seule), pause de 1200 ms, clic (groupe de nouveau) ; la ligne n'est jamais repliée et la sous-ligne redevient `.selected`. Vérifier avec `-g "11.10"`.
 - [x] 3.4 Relancer la section 11 complète (`npx playwright test test/e2e/reindent.spec.js -g "11\."`) puis `npm run test:e2e` en entier ; aucune régression sur les cas tactiles et les autres sections.
+- [x] 3.5 Après fusion de `main` (où `place-new-task-by-selection` est archivé), porter la pause de l'utilitaire `selectHeadOnly` de `test/e2e/reindent.spec.js` de 700 ms à 1 200 ms : sans cela, le second clic tombe dans la fenêtre du pliage et le test `10.4` échoue. Vérifier avec `npx playwright test test/e2e/reindent.spec.js -g "10\."`.
 
 ## 4. Vérifications d'intégration
 
@@ -29,6 +30,6 @@
 ## Workflow follow-up
 
 - Créer le worktree du change avant toute modification de code : `git worktree add -b openspec/disambiguate-bullet-click-gestures .worktrees/disambiguate-bullet-click-gestures main`, puis `npm ci` dans le worktree.
-- Ne pas modifier le change `place-new-task-by-selection` : sa tâche 3.4 prescrit encore une pause « > 500 ms » pour obtenir la tête seule ; si ce change est implémenté après celui-ci, utiliser une pause d'au moins une seconde et le signaler dans le compte rendu.
+- Le change `place-new-task-by-selection` est fusionné et archivé : sa pause e2e de 700 ms a été portée à 1 200 ms (tâche 3.5).
 - Après revue, fusionner la branche dans `main` (`git merge --no-ff`), retirer le worktree et la branche.
 - Archiver le change avec `/opsx:archive` une fois toutes les cases cochées et la validation verte.

@@ -1297,12 +1297,13 @@ test('10.2 + sur une ligne repliée la déplie et affiche la nouvelle sous-tâch
 
 // Select the head line alone: the first click selects the head with its whole
 // subtree, a second click narrows the selection to the head. The pause must
-// exceed the double-click window, or the second click would collapse the line.
+// exceed the one-second double-click window, or the second click would collapse
+// the line instead.
 async function selectHeadOnly(page, id) {
   await line(page, id).hover();
   const centre = await bulletCentre(page, id);
   await page.mouse.click(centre.x, centre.y);
-  await page.waitForTimeout(700);
+  await page.waitForTimeout(1200);
   await page.mouse.click(centre.x, centre.y);
   await expect(line(page, id)).toHaveClass(/selected-head/);
   await expect(page.locator('#outline .line.selected')).toHaveCount(1);
