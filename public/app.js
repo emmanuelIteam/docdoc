@@ -591,15 +591,18 @@ function startRename(span, clientX, clientY, forceEnd, selectAll, caretAt) {
 // click it targets when the browser sends none.
 let suppressClickUntil = 0;
 
-// The collapse gesture is a double click on the selection button. It is
-// detected from two `click` events rather than from the native `dblclick`
-// event: the first click swaps the dot for the grip (and hides the collapsed
-// ring), so the second click may land on a different glyph — and some
-// environments then dispatch no `dblclick` at all, while touch double-taps
-// rarely synthesize one. Two clicks on the same bullet, close in time and
-// place, are exactly the user's double click.
-const DOUBLE_CLICK_MS = 500;
-const DOUBLE_CLICK_SLOP = 8;
+// Two gestures share the selection button, and only their rhythm tells them
+// apart. A fast double click — two clicks on the same bullet less than one
+// second apart and within a few pixels — collapses or expands the line; a
+// slower second click (one second or more after the previous one) is a
+// selection click that narrows the selection to the head line, or re-expands it
+// to the whole group, and never collapses. The gesture is detected from two
+// `click` events rather than from the native `dblclick` event: the first click
+// swaps the dot for the grip (and hides the collapsed ring), so the second
+// click may land on a different glyph — and some environments then dispatch no
+// `dblclick` at all, while touch double-taps rarely synthesize one.
+const COLLAPSE_GESTURE_MS = 1000;
+const COLLAPSE_GESTURE_SLOP = 8;
 let lastBulletClick = null; // { id, at, x, y }
 
 function toggleLineCollapse(line) {
@@ -621,16 +624,17 @@ document.addEventListener('click', (e) => {
   if (bullet) {
     const line = bullet.closest('.line');
     if (line) {
-      // A second click on the same bullet is the collapse/expand gesture; it
-      // must not also move the selection to the next stage.
+      // A fast second click on the same bullet is the collapse/expand gesture;
+      // it must not also move the selection to the next stage. A slower second
+      // click falls through to the selection cycle below.
       const now = performance.now();
       const previous = lastBulletClick;
       lastBulletClick = { id: line.dataset.id, at: now, x: e.clientX, y: e.clientY };
       if (
         previous &&
         previous.id === line.dataset.id &&
-        now - previous.at <= DOUBLE_CLICK_MS &&
-        Math.hypot(e.clientX - previous.x, e.clientY - previous.y) <= DOUBLE_CLICK_SLOP
+        now - previous.at < COLLAPSE_GESTURE_MS &&
+        Math.hypot(e.clientX - previous.x, e.clientY - previous.y) <= COLLAPSE_GESTURE_SLOP
       ) {
         lastBulletClick = null;
         toggleLineCollapse(line);
@@ -639,9 +643,9 @@ document.addEventListener('click', (e) => {
 
       // Single active selection, toggling between two states on the head line:
       //  1. first click selects the head line and its whole subtree;
-      //  2. a second click on the head line narrows the selection to the head
-      //     line only (sub-lines deselect), and the status actions then apply
-      //     to the head line alone;
+      //  2. a slower second click (see the gesture window above) narrows the
+      //     selection to the head line only (sub-lines deselect), and the
+      //     status actions then apply to the head line alone;
       //  3. a third click re-selects the head line and its whole subtree,
       //     closing the cycle (group ⇄ head only).
       //

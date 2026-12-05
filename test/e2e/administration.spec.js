@@ -253,6 +253,7 @@ test('6.0 la page Aide est accessible depuis le pied du panneau, avant tout doma
   await expect(guide).toContainText('En projet');
   await expect(guide).not.toContainText("page d'accueil");
   await expect(guide).toContainText('ne regroupent plus');
+  await expect(guide).toContainText('ne plie pas');
   await expect(guide.locator('a[href="/administration"]')).toHaveCount(2);
 
   // On a narrow screen the manual wraps instead of truncating or scrolling

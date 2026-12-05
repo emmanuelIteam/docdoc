@@ -1292,14 +1292,14 @@ pub fn render_guide_page(space: &Space, app_version: &str) -> String {
       <h2>Sélectionner une ligne et ouvrir son menu</h2>
       <p>Survolez une ligne pour faire apparaître son bouton de sélection et son menu. Sur un écran étroit ou sur un appareil sans souris, le bouton de sélection reste visible sans survol.</p>
       <ul>
-        <li>Un clic sélectionne la ligne et ses sous-lignes ; un second clic sur la tête ne sélectionne que celle-ci.</li>
+        <li>Un clic sélectionne la ligne et ses sous-lignes ; un second clic sur la tête, une seconde ou plus après le précédent, ne sélectionne que celle-ci (un clic plus rapproché plie ou déplie la ligne).</li>
         <li>Le menu et la sélection se ferment dès que le pointeur quitte la ligne.</li>
       </ul>
     </section>
 
     <section class=\"guide-section\">
       <h2>Replier ou déplier une ligne</h2>
-      <p>Double-cliquez sur le bouton de sélection pour replier ou déplier la ligne et ses sous-lignes.</p>
+      <p>Double-cliquez rapidement, en moins d'une seconde, sur le bouton de sélection pour replier ou déplier la ligne et ses sous-lignes. Un second clic sur la même puce, une seconde ou plus après le précédent, ne plie pas : il poursuit le cycle de sélection (d'abord la tête seule, puis de nouveau la ligne et ses sous-lignes).</p>
     </section>
 
     <section class=\"guide-section\">
