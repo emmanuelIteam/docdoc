@@ -32,9 +32,10 @@ use crate::mailer::Mailer;
 use crate::mcp_auth::{self, McpLimiter};
 use crate::migration;
 use crate::model::{
-    self, create_node, create_node_after, create_project_at_head, delete_node, make_domain,
-    move_domain, move_node, next_order, next_theme_color, normalize_domain, reindent_node,
-    set_domain_label, set_status, slugify, toggle_collapse, Domain, Theme, VALID_STATUSES,
+    self, create_node, create_node_after, create_node_at, create_project_at_head, delete_node,
+    make_domain, move_domain, move_node, next_order, next_theme_color, normalize_domain,
+    reindent_node, set_domain_label, set_status, slugify, toggle_collapse, Domain, Theme,
+    VALID_STATUSES,
 };
 use crate::otp::{self, OtpStore, RequestOutcome, VerifyOutcome};
 use crate::passkey::{self, RegistrationCredential};
@@ -1867,10 +1868,11 @@ async fn create_node_route(
         .get("parentId")
         .filter(|value| !value.is_empty())
         .cloned();
-    // `parentId` wins: a child is always appended under its parent. Without a
-    // parent, `position: "head"` inserts the project at the head of the outline;
-    // any other request keeps appending it to the end of the list.
-    let at_head = parent_id.is_none() && params.get("position").map(String::as_str) == Some("head");
+    // `position: "head"` puts the new node at the head of the target list: a
+    // project before every other line when there is no parent, and the parent's
+    // first sub-task when there is one. Any other request keeps appending: the
+    // child under its parent, the project at the end of the list.
+    let at_head = params.get("position").map(String::as_str) == Some("head");
     let handle = state.space_for(&auth.user_id, &auth.email).await;
     let mut space = handle.lock().await;
     let Some(domain_id) = space
@@ -1882,10 +1884,10 @@ async fn create_node_route(
     let Some(domain) = space.domains.get_mut(&domain_id) else {
         return text_response(StatusCode::NOT_FOUND, "Domaine introuvable");
     };
-    let node = if at_head {
-        Some(create_project_at_head(domain))
-    } else {
-        create_node(domain, parent_id.as_deref())
+    let node = match (&parent_id, at_head) {
+        (None, true) => Some(create_project_at_head(domain)),
+        (Some(parent), true) => create_node_at(domain, Some(parent.as_str()), true),
+        (parent, false) => create_node(domain, parent.as_deref()),
     };
     let Some(node) = node else {
         return text_response(StatusCode::NOT_FOUND, "Parent introuvable");
@@ -3297,6 +3299,113 @@ mod http_tests {
         // Other pages never offer the control.
         let (_, _, home) = call(&app, "GET", "/", Some(&cookie), None, "").await;
         assert!(!home.contains("id=\"add-project\""));
+    }
+
+    // The "+" action can ask for the new child to be the parent's first sub-task
+    // (head-only selection, openspec change place-new-task-by-selection); without
+    // `position`, the child is still appended after the existing sub-lines.
+    #[tokio::test]
+    async fn create_child_route_honours_the_head_position() {
+        let state = test_state();
+        let cookie = signed_in_cookie(&state).await;
+        let app = build_router(state);
+
+        call(
+            &app,
+            "POST",
+            "/api/domains",
+            Some(&cookie),
+            Some("application/x-www-form-urlencoded"),
+            "name=Maison",
+        )
+        .await;
+        let (_, _, page) = call(&app, "GET", "/domaine/maison", Some(&cookie), None, "").await;
+        let project_id = value_of(&page, "id=\"node-").to_string();
+
+        // Two existing sub-tasks, appended in this order.
+        let mut children = Vec::new();
+        for _ in 0..2 {
+            let (status, headers, _) = call(
+                &app,
+                "POST",
+                "/domaine/maison/api/nodes",
+                Some(&cookie),
+                Some("application/json"),
+                &format!("{{\"parentId\":\"{project_id}\"}}"),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+            children.push(
+                headers
+                    .get("x-new-node-id")
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .to_string(),
+            );
+        }
+
+        // The head position puts the new child before them, right under the parent.
+        let (status, headers, fragment) = call(
+            &app,
+            "POST",
+            "/domaine/maison/api/nodes",
+            Some(&cookie),
+            Some("application/json"),
+            &format!("{{\"parentId\":\"{project_id}\",\"position\":\"head\"}}"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let head_id = headers
+            .get("x-new-node-id")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_string();
+        let offset = |id: &str| fragment.find(&format!("id=\"node-{id}\"")).unwrap();
+        assert!(
+            offset(&project_id) < offset(&head_id) && offset(&head_id) < offset(&children[0]),
+            "the new sub-task must follow its parent and precede the existing sub-tasks"
+        );
+        assert!(
+            offset(&children[0]) < offset(&children[1]),
+            "the existing sub-tasks keep their order"
+        );
+
+        // The head position is persisted, not only rendered once.
+        let (_, _, page) = call(&app, "GET", "/domaine/maison", Some(&cookie), None, "").await;
+        let persisted_head = page.find(&format!("id=\"node-{head_id}\"")).unwrap();
+        let persisted_first = page.find(&format!("id=\"node-{}\"", children[0])).unwrap();
+        assert!(persisted_head < persisted_first);
+
+        // Without `position`, the same call still appends: the route's default did
+        // not move with the new head insertion.
+        let (status, headers, fragment) = call(
+            &app,
+            "POST",
+            "/domaine/maison/api/nodes",
+            Some(&cookie),
+            Some("application/json"),
+            &format!("{{\"parentId\":\"{project_id}\"}}"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let appended_id = headers
+            .get("x-new-node-id")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_string();
+        let appended_at = fragment
+            .find(&format!("id=\"node-{appended_id}\""))
+            .unwrap();
+        assert!(
+            fragment
+                .find(&format!("id=\"node-{}\"", children[1]))
+                .unwrap()
+                < appended_at,
+            "without a position the new sub-task is appended after the existing ones"
+        );
     }
 
     // The outline is a depth-first traversal: pressing Entrée on a task that has

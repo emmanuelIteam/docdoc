@@ -1295,6 +1295,70 @@ test('10.2 + sur une ligne repliée la déplie et affiche la nouvelle sous-tâch
   await expect(line(page, newId)).toHaveAttribute('data-depth', '1');
 });
 
+// Select the head line alone: the first click selects the head with its whole
+// subtree, a second click narrows the selection to the head. The pause must
+// exceed the double-click window, or the second click would collapse the line.
+async function selectHeadOnly(page, id) {
+  await line(page, id).hover();
+  const centre = await bulletCentre(page, id);
+  await page.mouse.click(centre.x, centre.y);
+  await page.waitForTimeout(700);
+  await page.mouse.click(centre.x, centre.y);
+  await expect(line(page, id)).toHaveClass(/selected-head/);
+  await expect(page.locator('#outline .line.selected')).toHaveCount(1);
+}
+
+// The place of the new sub-task follows the live selection (openspec change
+// place-new-task-by-selection): with the head and its sub-lines selected, the
+// new task joins the end of the sub-task list.
+test('10.3 + avec la tête et ses sous-tâches sélectionnées ajoute la tâche à la fin', async ({
+  page,
+}) => {
+  await resetDomainTo(LINES_FIXTURE);
+  await page.goto(domainPath);
+
+  await selectLine(page, 'a');
+  await expect(page.locator('#outline .line.selected')).toHaveCount(3);
+
+  await line(page, 'a').locator('.menu button[title="Ajouter une tâche"]').click();
+
+  const input = page.locator('#outline .title-input');
+  await expect(input).toBeVisible();
+  const newId = await input.evaluate((el) => el.closest('.line').dataset.id);
+  expect(await rowIds(page)).toEqual(['a', 'b1', 'b2', newId]);
+  await expect(line(page, newId)).toHaveAttribute('data-parent', 'a');
+  await expect(line(page, newId)).toHaveAttribute('data-depth', '1');
+});
+
+// With the head line selected alone, the new task opens the parent's block,
+// right under the line whose "+" was clicked, and the place is persisted.
+test('10.4 + avec la seule tâche mère sélectionnée insère la tâche au début', async ({ page }) => {
+  await resetDomainTo(LINES_FIXTURE);
+  await page.goto(domainPath);
+
+  await selectHeadOnly(page, 'a');
+  await line(page, 'a').locator('.menu button[title="Ajouter une tâche"]').click();
+
+  const input = page.locator('#outline .title-input');
+  await expect(input).toBeVisible();
+  const newId = await input.evaluate((el) => el.closest('.line').dataset.id);
+  expect(await rowIds(page)).toEqual(['a', newId, 'b1', 'b2']);
+  await expect(line(page, newId)).toHaveAttribute('data-parent', 'a');
+  await expect(line(page, newId)).toHaveAttribute('data-depth', '1');
+
+  // Naming the line in place is untouched by the insertion position, and the
+  // first-child place survives a reload.
+  await page.keyboard.type('Nouvelle première sous-tâche');
+  const saved = page.waitForResponse(
+    (res) => res.request().method() === 'PUT' && res.url().includes(`/api/nodes/${newId}`)
+  );
+  await input.evaluate((el) => el.blur());
+  expect((await saved).status()).toBe(200);
+  await page.reload();
+  expect(await rowIds(page)).toEqual(['a', newId, 'b1', 'b2']);
+  await expect(line(page, newId).locator('.title')).toHaveText('Nouvelle première sous-tâche');
+});
+
 /* ------------------------------------------------------------------ */
 /* 11: the bullet shows that a collapsed line still has sub-tasks      */
 /*     (openspec change show-collapsed-subtasks-indicator).            */

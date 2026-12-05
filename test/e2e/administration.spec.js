@@ -243,6 +243,8 @@ test('6.0 la page Aide est accessible depuis le pied du panneau, avant tout doma
   await expect(guide).toContainText('poignée');
   await expect(guide).toContainText('lien nommé');
   await expect(guide).toContainText('en tête de la liste');
+  await expect(guide).toContainText('rejoint la fin de leur liste');
+  await expect(guide).toContainText('en tête de ses sous-tâches');
   await expect(guide).toContainText('deux flèches');
   await expect(guide).toContainText('flèches ↑ et ↓');
   await expect(guide).toContainText('en fin de liste');

@@ -2086,15 +2086,23 @@ document.addEventListener('click', (e) => {
   if (titleEl && !titleEl.dataset.editing) startRename(titleEl, 0, 0, true);
 });
 
-// Add a sub-task from the context menu. This action is not driven by htmx: the
-// client needs the new node's id (X-New-Node-Id) to open its title in edit mode
-// with the default text selected, so naming it needs no extra click.
+// Add a sub-task from the context menu. The place of the new line among the
+// parent's sub-tasks follows the live selection: a head line selected alone
+// gets the new task first, right under it; a head line selected together with
+// its sub-lines (or a line that is not selected at all) gets it last, as before.
+// The selection lives in the DOM only, so the position is resolved here and
+// carried by the creation request. The action is not driven by htmx: the client
+// needs the new node's id (X-New-Node-Id) to open its title in edit mode with
+// the default text selected, so naming it needs no extra click.
 document.addEventListener('click', (e) => {
   const addBtn = e.target.closest('.menu-item.add-child');
   if (!addBtn) return;
   const line = addBtn.closest('.line');
   if (!line || !line.dataset.id) return;
-  createLine({ parentId: line.dataset.id });
+  const headOnly =
+    line.classList.contains('selected-head') &&
+    !subtreeRows(line).some((row) => row.classList.contains('selected'));
+  createLine({ parentId: line.dataset.id, position: headOnly ? 'head' : null });
 });
 
 // Add a project from the domain page header. The control is rendered by the
@@ -2115,8 +2123,10 @@ document.addEventListener('click', async (e) => {
 });
 
 // Create a line and open its title. `parentId` adds a sub-task under that line;
-// `position: 'head'` inserts a project at the top of the outline. The server
-// returns the new id in X-New-Node-Id so the fresh line can be named directly.
+// with `position: 'head'` the sub-task becomes the parent's first one, and
+// without a parent that same position inserts a project at the top of the
+// outline. The server returns the new id in X-New-Node-Id so the fresh line can
+// be named directly.
 async function createLine({ parentId = null, position = null } = {}) {
   // Keep an active deep-link reveal across the re-render, as htmx requests do.
   const reveal = new URLSearchParams(location.search).get('reveal');
@@ -2133,11 +2143,16 @@ async function createLine({ parentId = null, position = null } = {}) {
       return;
     }
   }
+  // A child keeps the default place (last) unless the caller asked for the head
+  // one; a project sends the position alone, as before.
+  const body = parentId
+    ? { parentId, ...(position ? { position } : {}) }
+    : { position };
   try {
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(parentId ? { parentId } : { position }),
+      body: JSON.stringify(body),
     });
     if (!res.ok) throw new Error('Création refusée (' + res.status + ')');
     const newId = res.headers.get('X-New-Node-Id');

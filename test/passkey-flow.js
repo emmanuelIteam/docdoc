@@ -695,8 +695,41 @@ async function main() {
   assertNoMixedHierarchy(outlineLines(res.text));
   ok('Entrée sur une tâche avec sous-tâches : la nouvelle ligne est affichée après elles');
 
+  // The "+" action inserts the child at the head of the parent's sub-tasks when
+  // the client asks for it (openspec change place-new-task-by-selection): the
+  // displayed order must start with the new line, right after its parent.
+  res = await call('POST', '/domaine/voyages/api/nodes', {
+    json: { parentId: 'n1', position: 'head' },
+  });
+  assert.strictEqual(res.status, 200);
+  const first = res.newNodeId;
+  assert.ok(first, 'l\u2019en-tête X-New-Node-Id doit nommer la première sous-tâche');
+  assert.deepStrictEqual(outlineLines(res.text), [
+    { id: 'n1', parent: '', depth: 0 },
+    { id: first, parent: 'n1', depth: 1 },
+    { id: c1, parent: 'n1', depth: 1 },
+    { id: c2, parent: 'n1', depth: 1 },
+    { id: entered, parent: '', depth: 0 },
+  ]);
+  ok('+ avec position=head : la tâche est insérée avant les sous-tâches existantes');
+
+  // Without `position`, the same call still appends: the route's default did not
+  // move with the new head insertion.
+  res = await call('POST', '/domaine/voyages/api/nodes', { json: { parentId: 'n1' } });
+  assert.strictEqual(res.status, 200);
+  const appended = res.newNodeId;
+  assert.deepStrictEqual(outlineLines(res.text), [
+    { id: 'n1', parent: '', depth: 0 },
+    { id: first, parent: 'n1', depth: 1 },
+    { id: c1, parent: 'n1', depth: 1 },
+    { id: c2, parent: 'n1', depth: 1 },
+    { id: appended, parent: 'n1', depth: 1 },
+    { id: entered, parent: '', depth: 0 },
+  ]);
+  ok('+ sans position : la tâche reste ajoutée après les sous-tâches (défaut conservé)');
+
   // Clean up: the adopted domain is left with its single original line.
-  for (const id of [c1, c2, entered]) {
+  for (const id of [first, appended, c1, c2, entered]) {
     res = await call('DELETE', '/domaine/voyages/api/nodes/' + id, {});
     assert.strictEqual(res.status, 200);
   }
