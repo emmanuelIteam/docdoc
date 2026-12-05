@@ -1297,12 +1297,13 @@ test('10.2 + sur une ligne repliée la déplie et affiche la nouvelle sous-tâch
 
 // Select the head line alone: the first click selects the head with its whole
 // subtree, a second click narrows the selection to the head. The pause must
-// exceed the double-click window, or the second click would collapse the line.
+// exceed the one-second double-click window, or the second click would collapse
+// the line instead.
 async function selectHeadOnly(page, id) {
   await line(page, id).hover();
   const centre = await bulletCentre(page, id);
   await page.mouse.click(centre.x, centre.y);
-  await page.waitForTimeout(700);
+  await page.waitForTimeout(1200);
   await page.mouse.click(centre.x, centre.y);
   await expect(line(page, id)).toHaveClass(/selected-head/);
   await expect(page.locator('#outline .line.selected')).toHaveCount(1);
@@ -1362,6 +1363,9 @@ test('10.4 + avec la seule tâche mère sélectionnée insère la tâche au déb
 /* ------------------------------------------------------------------ */
 /* 11: the bullet shows that a collapsed line still has sub-tasks      */
 /*     (openspec change show-collapsed-subtasks-indicator).            */
+/*     The last cases pin the click rhythm (openspec change            */
+/*     disambiguate-bullet-click-gestures): a fast double click folds, */
+/*     a second click a second or more later selects instead.          */
 /* ------------------------------------------------------------------ */
 
 // The ring drawn over the bullet of a collapsed line.
@@ -1494,18 +1498,62 @@ test('11.7 deux clics rapprochés replient, sans dépendre de l’événement db
   await expect(line(page, 'c')).toHaveCount(0);
 });
 
-test('11.8 deux clics espacés ne replient pas', async ({ page }) => {
+test('11.8 deux clics espacés d’une seconde ne replient pas et réduisent la sélection', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto(domainPath);
   await line(page, 'a').hover();
   const centre = await bulletCentre(page, 'a');
 
   await page.mouse.click(centre.x, centre.y);
-  await page.waitForTimeout(700);
+  await expect(line(page, 'a')).toHaveClass(/selected-head/);
+  await expect(line(page, 'c')).toHaveClass(/selected/);
+
+  await page.waitForTimeout(1200);
+  await page.mouse.click(centre.x, centre.y);
+
+  // The slow second click is a selection click: it narrows the selection to the
+  // head line and never collapses the line.
+  await expect(line(page, 'a')).not.toHaveClass(/collapsed/);
+  await expect(line(page, 'a')).toHaveClass(/selected-head/);
+  await expect(line(page, 'c')).toBeVisible();
+  await expect(line(page, 'c')).not.toHaveClass(/selected/);
+});
+
+test('11.9 deux clics à 600 ms replient : la fenêtre du geste rapide est d’une seconde', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto(domainPath);
+  await line(page, 'a').hover();
+  const centre = await bulletCentre(page, 'a');
+
+  // 600 ms is slower than the former 500 ms window, but still a fast double
+  // click: the widened window is what makes the slow second click reliable.
+  await page.mouse.click(centre.x, centre.y);
+  await page.waitForTimeout(600);
+  await page.mouse.click(centre.x, centre.y);
+
+  await expect(line(page, 'a')).toHaveClass(/collapsed/);
+  await expect(line(page, 'c')).toHaveCount(0);
+});
+
+test('11.10 un second clic lent ré-élargit la sélection sans plier', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto(domainPath);
+  await line(page, 'a').hover();
+  const centre = await bulletCentre(page, 'a');
+
+  await page.mouse.click(centre.x, centre.y);
+  await expect(line(page, 'c')).toHaveClass(/selected/);
+
+  await page.waitForTimeout(1200);
+  await page.mouse.click(centre.x, centre.y);
+  await expect(line(page, 'c')).not.toHaveClass(/selected/);
+
+  await page.waitForTimeout(1200);
   await page.mouse.click(centre.x, centre.y);
 
   await expect(line(page, 'a')).not.toHaveClass(/collapsed/);
-  await expect(line(page, 'c')).toBeVisible();
+  await expect(line(page, 'a')).toHaveClass(/selected-head/);
+  await expect(line(page, 'c')).toHaveClass(/selected/);
 });
 
 /* ------------------------------------------------------------------ */

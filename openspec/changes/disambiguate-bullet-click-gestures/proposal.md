@@ -63,8 +63,9 @@ ré-élargit au groupe).
   sélection se réduit à la tête ; un nouveau cas vérifie qu'une paire à ~600 ms
   plie désormais (elle ne pliait pas avec l'ancien seuil) ; `test/e2e/administration.spec.js`
   (6.0) vérifie la phrase du rythme dans la page Aide.
-- **Interaction avec le change en cours `place-new-task-by-selection`** : sa tâche
-  3.4 prescrit une pause « > 500 ms » pour obtenir la tête seule ; elle devra
-  utiliser une pause d'au moins une seconde si ce change n'est pas encore fusionné.
+- **Intégration avec `place-new-task-by-selection`, fusionné entre-temps sur
+  `main`** : son utilitaire e2e `selectHeadOnly` attendait 700 ms pour obtenir la
+  tête seule. Cette pause passe à 1 200 ms dans ce change, sinon la nouvelle
+  fenêtre ferait replier la ligne au lieu de réduire la sélection.
 - **Aucune nouvelle dépendance, aucune migration** : les domaines enregistrés et
   les deux serveurs restent interchangeables.
